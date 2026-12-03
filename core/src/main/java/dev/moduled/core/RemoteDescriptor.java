@@ -28,14 +28,23 @@ public final class RemoteDescriptor {
     public final String authorName;
     public final String authorUrl;
     public final String sourceUrl;
+    public final String summary;
+    public final String type;
+    public final List<String> tags;
+    public final String license;
+    public final String testingAndLimitations;
+    public final String changelog;
+    public final Map<String, List<String>> compatibility;
     /** Fingerprint авторского ключа, если подпись предусмотрена форматом источника. */
     public final String authorKeyFingerprint;
     public final String signature;
 
     public RemoteDescriptor(ModuleManifest manifest, String downloadUrl, String archiveSha256,
                             String iconUrl, List<String> screenshots, String authorName,
-                            String authorUrl, String sourceUrl, String authorKeyFingerprint,
-                            String signature) {
+                            String authorUrl, String sourceUrl, String summary, String type,
+                            List<String> tags, String license, String testingAndLimitations,
+                            String changelog, Map<String, List<String>> compatibility,
+                            String authorKeyFingerprint, String signature) {
         this.manifest = manifest;
         this.downloadUrl = downloadUrl;
         this.archiveSha256 = archiveSha256;
@@ -45,6 +54,19 @@ public final class RemoteDescriptor {
         this.authorName = authorName;
         this.authorUrl = authorUrl;
         this.sourceUrl = sourceUrl;
+        this.summary = summary;
+        this.type = type;
+        this.tags = Collections.unmodifiableList(new ArrayList<>(tags != null ? tags : List.of()));
+        this.license = license;
+        this.testingAndLimitations = testingAndLimitations;
+        this.changelog = changelog;
+        java.util.Map<String, List<String>> copy = new java.util.LinkedHashMap<>();
+        if (compatibility != null) {
+            for (Map.Entry<String, List<String>> entry : compatibility.entrySet()) {
+                copy.put(entry.getKey(), Collections.unmodifiableList(new ArrayList<>(entry.getValue())));
+            }
+        }
+        this.compatibility = Collections.unmodifiableMap(copy);
         this.authorKeyFingerprint = authorKeyFingerprint;
         this.signature = signature;
     }
@@ -91,6 +113,13 @@ public final class RemoteDescriptor {
                 case "authorName":
                 case "authorUrl":
                 case "sourceUrl":
+                case "summary":
+                case "type":
+                case "tags":
+                case "license":
+                case "testingAndLimitations":
+                case "changelog":
+                case "compatibility":
                 case "authorKeyFingerprint":
                 case "signature":
                     break;
@@ -137,9 +166,46 @@ public final class RemoteDescriptor {
                 screenshots.add((String) item);
             }
         }
-        String authorName = optionalString(map, "authorName");
+        String authorName = optionalBoundedString(map, "authorName", 512);
+        if (authorName == null && map.containsKey("authorName")) {
+            return Result.fail("DESCRIPTOR_BAD_AUTHOR", "Field 'authorName' must be a string of at most 512 characters");
+        }
         String authorUrl = optionalHttps(map, "authorUrl");
+        if (authorUrl == null && map.containsKey("authorUrl") && map.get("authorUrl") != null) {
+            return Result.fail("DESCRIPTOR_BAD_AUTHOR_URL", "Field 'authorUrl' must be an HTTPS URL");
+        }
         String sourceUrl = optionalHttps(map, "sourceUrl");
+        if (sourceUrl == null && map.containsKey("sourceUrl") && map.get("sourceUrl") != null) {
+            return Result.fail("DESCRIPTOR_BAD_SOURCE_URL", "Field 'sourceUrl' must be an HTTPS URL");
+        }
+        String summary = optionalBoundedString(map, "summary", 1000);
+        if (summary == null && map.containsKey("summary")) {
+            return Result.fail("DESCRIPTOR_BAD_SUMMARY", "Field 'summary' must be a string of at most 1000 characters");
+        }
+        String type = optionalBoundedString(map, "type", 512);
+        if (type == null && map.containsKey("type")) {
+            return Result.fail("DESCRIPTOR_BAD_TYPE", "Field 'type' must be a string of at most 512 characters");
+        }
+        String license = optionalBoundedString(map, "license", 8192);
+        if (license == null && map.containsKey("license")) {
+            return Result.fail("DESCRIPTOR_BAD_LICENSE", "Field 'license' must be a string of at most 8192 characters");
+        }
+        String testingAndLimitations = optionalBoundedString(map, "testingAndLimitations", 8192);
+        if (testingAndLimitations == null && map.containsKey("testingAndLimitations")) {
+            return Result.fail("DESCRIPTOR_BAD_LIMITATIONS", "Field 'testingAndLimitations' must be a string of at most 8192 characters");
+        }
+        String changelog = optionalBoundedString(map, "changelog", 8192);
+        if (changelog == null && map.containsKey("changelog")) {
+            return Result.fail("DESCRIPTOR_BAD_CHANGELOG", "Field 'changelog' must be a string of at most 8192 characters");
+        }
+        List<String> tags = readStringList(map, "tags", 16);
+        if (tags == null && map.containsKey("tags")) {
+            return Result.fail("DESCRIPTOR_BAD_TAGS", "Field 'tags' must be an array of at most 16 unique strings");
+        }
+        Map<String, List<String>> compatibility = readCompatibility(map);
+        if (compatibility == null && map.containsKey("compatibility")) {
+            return Result.fail("DESCRIPTOR_BAD_COMPATIBILITY", "Field 'compatibility' must contain only string arrays 'android' and 'versions'");
+        }
         Object fingerprint = map.get("authorKeyFingerprint");
         if (fingerprint != null && (!(fingerprint instanceof String)
                 || !Hashing.isSha256Hex((String) fingerprint))) {
@@ -147,11 +213,12 @@ public final class RemoteDescriptor {
                     "Field 'authorKeyFingerprint' must be a SHA-256 hex value");
         }
         Object signature = map.get("signature");
-        if (signature != null && !(signature instanceof String)) {
-            return Result.fail("DESCRIPTOR_BAD_SIGNATURE", "Field 'signature' must be a string");
+        if (signature != null && (!(signature instanceof String) || ((String) signature).length() > 4096)) {
+            return Result.fail("DESCRIPTOR_BAD_SIGNATURE", "Field 'signature' must be a string of at most 4096 characters");
         }
         return Result.ok(new RemoteDescriptor(manifest.value(), downloadUrl,
                 (String) hashObj, iconUrl, screenshots, authorName, authorUrl, sourceUrl,
+                summary, type, tags, license, testingAndLimitations, changelog, compatibility,
                 fingerprint != null ? (String) fingerprint : null,
                 signature != null ? (String) signature : null));
     }
@@ -194,9 +261,45 @@ public final class RemoteDescriptor {
         return requireHttps(map, key);
     }
 
-    private static String optionalString(Map<String, Object> map, String key) {
+    private static String optionalBoundedString(Map<String, Object> map, String key, int max) {
         Object value = map.get(key);
-        return (value instanceof String) ? (String) value : null;
+        return value instanceof String && ((String) value).length() <= max ? (String) value : null;
+    }
+
+    private static List<String> readStringList(Map<String, Object> map, String key, int maxItems) {
+        Object value = map.get(key);
+        if (value == null) return null;
+        if (!(value instanceof List) || ((List<?>) value).size() > maxItems) return null;
+        List<String> result = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (Object item : (List<?>) value) {
+            if (!(item instanceof String) || ((String) item).isEmpty()
+                    || ((String) item).length() > 512 || !seen.add((String) item)) return null;
+            result.add((String) item);
+        }
+        return result;
+    }
+
+    private static Map<String, List<String>> readCompatibility(Map<String, Object> map) {
+        Object value = map.get("compatibility");
+        if (value == null) return null;
+        if (!(value instanceof Map)) return null;
+        Map<String, List<String>> result = new java.util.LinkedHashMap<>();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> values = (Map<String, Object>) value;
+        for (Map.Entry<String, Object> entry : values.entrySet()) {
+            if (!entry.getKey().equals("android") && !entry.getKey().equals("versions")) return null;
+            if (!(entry.getValue() instanceof List) || ((List<?>) entry.getValue()).size() > 64) return null;
+            List<String> list = new ArrayList<>();
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (Object item : (List<?>) entry.getValue()) {
+                if (!(item instanceof String) || ((String) item).isEmpty()
+                        || ((String) item).length() > 512 || !seen.add((String) item)) return null;
+                list.add((String) item);
+            }
+            result.put(entry.getKey(), list);
+        }
+        return result;
     }
 
     /**

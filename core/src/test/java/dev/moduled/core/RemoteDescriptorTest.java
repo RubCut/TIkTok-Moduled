@@ -30,6 +30,13 @@ public class RemoteDescriptorTest {
             + "\"authorName\":\"Author\","
             + "\"authorUrl\":\"https://author.example\","
             + "\"sourceUrl\":\"https://github.com/author/module\","
+            + "\"summary\":\"A module summary\","
+            + "\"type\":\"Загрузки\","
+            + "\"tags\":[\"video\",\"download\"],"
+            + "\"license\":\"AGPL-3.0\","
+            + "\"testingAndLimitations\":\"JVM tests only; no device test\","
+            + "\"changelog\":\"Initial release\","
+            + "\"compatibility\":{\"versions\":[\"48.0.4\"],\"android\":[\"15+\"]},"
             + "\"authorKeyFingerprint\":\"" + "b".repeat(64) + "\""
             + "}";
 
@@ -49,6 +56,13 @@ public class RemoteDescriptorTest {
         assertEquals("https://author.example/icon.png", descriptor.iconUrl);
         assertEquals(List.of("https://author.example/s1.png"), descriptor.screenshots);
         assertEquals("Author", descriptor.authorName);
+        assertEquals("A module summary", descriptor.summary);
+        assertEquals("Загрузки", descriptor.type);
+        assertEquals(List.of("video", "download"), descriptor.tags);
+        assertEquals("AGPL-3.0", descriptor.license);
+        assertEquals("JVM tests only; no device test", descriptor.testingAndLimitations);
+        assertEquals("Initial release", descriptor.changelog);
+        assertEquals(List.of("48.0.4"), descriptor.compatibility.get("versions"));
         assertEquals("b".repeat(64), descriptor.authorKeyFingerprint);
         assertNull(descriptor.signature);
     }
@@ -61,6 +75,13 @@ public class RemoteDescriptorTest {
                 .replace(",\"authorName\":\"Author\"", "")
                 .replace(",\"authorUrl\":\"https://author.example\"", "")
                 .replace(",\"sourceUrl\":\"https://github.com/author/module\"", "")
+                .replace(",\"summary\":\"A module summary\"", "")
+                .replace(",\"type\":\"Загрузки\"", "")
+                .replace(",\"tags\":[\"video\",\"download\"]", "")
+                .replace(",\"license\":\"AGPL-3.0\"", "")
+                .replace(",\"testingAndLimitations\":\"JVM tests only; no device test\"", "")
+                .replace(",\"changelog\":\"Initial release\"", "")
+                .replace(",\"compatibility\":{\"versions\":[\"48.0.4\"],\"android\":[\"15+\"]}", "")
                 .replace(",\"authorKeyFingerprint\":\"" + "b".repeat(64) + "\"", "");
         Result<RemoteDescriptor> result = parse(minimal);
         assertTrue(result.errorMessage(), result.isOk());
@@ -102,6 +123,16 @@ public class RemoteDescriptorTest {
                 parse(VALID.replace("b".repeat(64), "zzz")).errorCode());
         assertEquals("DESCRIPTOR_BAD_JSON", parse("{").errorCode());
         assertEquals("DESCRIPTOR_EMPTY", RemoteDescriptor.validate(new byte[0]).errorCode());
+    }
+
+    @Test
+    public void validatesOptionalDisplayMetadataFields() {
+        assertEquals("DESCRIPTOR_BAD_TAGS",
+                parse(VALID.replace("[\"video\",\"download\"]", "[\"duplicate\",\"duplicate\"]")).errorCode());
+        assertEquals("DESCRIPTOR_BAD_COMPATIBILITY",
+                parse(VALID.replace("\"versions\":[\"48.0.4\"]", "\"versions\":\"48.0.4\"")).errorCode());
+        assertEquals("DESCRIPTOR_UNKNOWN_FIELD",
+                parse(VALID.substring(0, VALID.length() - 1) + ",\"newField\":true}").errorCode());
     }
 
     /** Внутренний манифест не должен содержать транспортные поля (самоссылка). */

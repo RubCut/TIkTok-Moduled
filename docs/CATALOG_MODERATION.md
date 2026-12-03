@@ -5,8 +5,10 @@
 Каталог публикуется на GitHub Pages репозитория:
 
 - индекс: `https://rubcut.github.io/TModuled-OFRepo/catalog.json`;
-- descriptor'ы модулей: `https://rubcut.github.io/TModuled-OFRepo/descriptors/<id>.json`;
-- архивы: `https://rubcut.github.io/TModuled-OFRepo/downloads/<id>/<versionCode>/<sha256>.zip`.
+- локальные descriptor'ы: `https://rubcut.github.io/TModuled-OFRepo/descriptors/<id>.json`;
+- локальные архивы: `https://rubcut.github.io/TModuled-OFRepo/downloads/<id>/<versionCode>/<sha256>.zip`;
+- внешние модули: одобренный `module.json` на `raw.githubusercontent.com`,
+  его ZIP — asset GitHub Release или вложение issue.
 
 Адрес задан в `OfficialRepository`. При обновлении менеджера старый официальный
 источник заменяется один раз, его отключённое состояние сохраняется. Сторонние
@@ -40,13 +42,16 @@
    [TModuled-OFRepo](https://github.com/RubCut/TModuled-OFRepo). В начальной поставке:
    Region, Always on banner и Hide ads. Clipboard, Sample и In-app manager исключены.
    SHA-256 вычисляется из точных байтов ZIP; старые архивы не перезаписываются.
-2. Автор подаёт ZIP, исходники конкретной версии, лицензию и результаты проверок
+2. Автор подаёт постоянный URL внешнего `module.json` со ссылкой и SHA-256 ZIP,
+   данными карточки, лицензией, исходниками и результатами проверок
    [через Issue](https://github.com/RubCut/TModuled-OFRepo/issues/new?template=module.yml).
-   Сопровождающий проверяет заявку и запускает импорт с проверенным SHA-256;
-   автоматика создаёт PR. Публикация происходит после review и слияния.
-   Код заявок не исполняется; открытие issue ничего не публикует.
-3. Только проверенный `CatalogClient` пакет с точными официальными URL индекса,
-   descriptor и content-addressed ZIP получает доверие автоматически. Установка
+   Автоматика проверяет descriptor и ZIP и создаёт PR с записью в `module-sources.json`.
+   После review и слияния URL опрашивается каждый час, новые валидные версии
+   публикуются автоматически без отдельного PR. Откат версии и изменение ZIP
+   без увеличения `versionCode` отклоняются. Код заявок не исполняется.
+3. Пакет, проверенный `CatalogClient` и выбранный из точного официального URL
+   индекса, получает доверие для локальных Pages URL и одобренных внешних
+   GitHub descriptor/ZIP URL. Установка
    оставляет новый модуль выключенным; включение обходится без диалога доверия.
    SHA-256, manifest, ZIP/DEX и совместимость проверяются по-прежнему. Обновление
    уже доверенного официального модуля с большим versionCode сохраняет config и
@@ -60,5 +65,12 @@
 
 В официальном репозитории `scripts/repository.py` генерирует строгий индекс,
 descriptor'ы, расширенный индекс сайта и content-addressed загрузки из проверенных
-ZIP. Workflow Pages проверяет сайт и пакеты до публикации и через публичный HTTPS
+локальных ZIP. `scripts/refresh_catalog.py` добавляет актуальные версии из одобренных
+внешних источников; ZIP этих источников остаются у автора. Workflow Pages
+проверяет сайт и пакеты до публикации и через публичный HTTPS
 после неё. Подробности: [обработка заявок](https://github.com/RubCut/TModuled-OFRepo/blob/main/docs/module-submissions.md).
+
+Менеджер 1.0.3 читает прежний индекс, но отклоняет внешние descriptor'ы с новыми
+полями карточки (`DESCRIPTOR_UNKNOWN_FIELD`) и не доверяет внешним загрузкам
+автоматически. Поддержка этих полей и одобренных URL требует обновления APK;
+уже установленные модули продолжают работать, формат ZIP не меняется.
