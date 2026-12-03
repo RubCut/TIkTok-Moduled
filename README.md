@@ -15,16 +15,15 @@
 </p>
 
 TModules is an Android app for patching a TikTok APK with a runtime, then
-installing and managing DEX modules. The current stable manager is **1.0.4**.
-It supports ARM64 and ARMv7 devices; existing DEX modules do not need an
-architecture-specific rebuild.
+installing and managing DEX modules. It supports ARM64 and ARMv7 devices;
+DEX modules do not need an architecture-specific rebuild.
 
 > [!IMPORTANT]
 > A patched TikTok APK may use a different signing certificate from the original.
 > Android may require uninstalling the original TikTok before installing the
 > patched APK. Back up anything important first.
 
-**[Download TModules 1.0.4](https://github.com/RubCut/TIkTok-Moduled/releases/download/v1.0.4/tmoduled-manager-10.apk)** · [Release notes](docs/releases/1.0.4.md) · [All releases](https://github.com/RubCut/TIkTok-Moduled/releases)
+**[Download TModules and read release notes](https://github.com/RubCut/TIkTok-Moduled/releases/latest)** · [All releases](https://github.com/RubCut/TIkTok-Moduled/releases)
 
 ## ✦ What is it?
 
@@ -57,21 +56,23 @@ The project is designed around three principles:
 
 ## ▲ Install and patch
 
-1. Download and install [TModules 1.0.4](https://github.com/RubCut/TIkTok-Moduled/releases/download/v1.0.4/tmoduled-manager-10.apk).
+1. Download and install the manager APK from the [latest release](https://github.com/RubCut/TIkTok-Moduled/releases/latest).
 2. Open **Patcher**, select the original TikTok APK and choose the ABI for your device.
 3. Review the patch plan, then tap **Patch and sign**.
 4. Install the patched APK produced by TModules.
 5. Install modules from **Modules** or **Catalog**, enable the ones you want, and tap **Apply changes**.
 
-The 1.0.4 manager APK is signed with the same certificate as 1.0.3, so it can be
-installed as an update while keeping manager data. The patched TikTok APK has its
-own signing key; keep that key backed up for future patched APK updates.
+Updating the manager while keeping its data requires an APK signed with the same
+certificate as the installed app. Check the [release notes](https://github.com/RubCut/TIkTok-Moduled/releases/latest)
+for update instructions. The patched TikTok APK has its own signing key; keep
+that key backed up for future patched APK updates.
 
 ## Build from source
 
 ### 1. Build the manager
 
-Install JDK 17 and Android SDK Platform 35. Then run:
+Use the JDK configured in the [CI workflow](.github/workflows/ci.yml) and the
+Android SDK versions defined in [`build.gradle`](build.gradle). Then run:
 
 ```bash
 ./gradlew :manager:assembleDebug
@@ -135,11 +136,12 @@ The runtime payload is assembled automatically by `:manager:bundleRuntimeDex`.
 It contains the runtime, `core`, `module-api`, Pine classes and the native
 libraries needed by the selected ARM ABIs.
 
-Builds use one Gradle worker, a 768 MiB Gradle heap, and 512 MiB heaps for
-forked tests and D8. Kotlin compiles inside Gradle, and the Gradle process exits
-after the build. These are per-process heap limits; native memory and filesystem
-cache add to the total. Run one Gradle command at a time. Raising a heap limit
-or starting several builds increases total memory use.
+Build memory, worker and compiler settings are defined in
+[`gradle.properties`](gradle.properties). Forked test and D8 JVMs have separate
+heap limits configured in [`build.gradle`](build.gradle) and
+[`manager/build.gradle`](manager/build.gradle). These limits apply per process;
+native memory and filesystem cache add to the total. Run one Gradle command at
+a time. Raising a heap limit or starting several builds increases total memory use.
 
 Keep SDK/JDK installations and temporary APK files on disk when `/tmp` is
 tmpfs. Set `TMPDIR` and `JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=<on-disk-directory>`
@@ -169,13 +171,14 @@ the real APK test, total memory limits and the remaining device checks.
 
 ## ⚙ Compatibility
 
-- **Minimum Android API:** 28 for the manager; runtime payload follows the
-  project minimum API configuration.
+- **Android requirements:** SDK and minimum API settings are defined in
+  [`build.gradle`](build.gradle).
 - **Supported ABIs:** `arm64-v8a` and `armeabi-v7a` for the manager and runtime hook.
-- **Hook backend:** Pine 0.3.0; runtime rejects Android API above 35.
-- **ARMv7 device check:** the manager, runtime hook and all bundled modules work
-  on the tested device. Of the custom modules checked there, one did not work;
-  custom-module compatibility depends on its code and the TikTok version.
+- **Hook backend:** dependencies and Android version checks are defined in
+  [`runtime/build.gradle`](runtime/build.gradle) and
+  [`PineHookBackend.java`](runtime/src/main/java/dev/moduled/runtime/PineHookBackend.java).
+  See the [release notes](https://github.com/RubCut/TIkTok-Moduled/releases/latest)
+  for device checks for the release you install.
 - **Module formats:** Java/Kotlin DEX modules are ABI-independent. A module that
   includes its own native `.so` must provide a library for the device ABI.
 - **Input:** base APKs are supported; split APK workflows are intentionally
@@ -184,8 +187,9 @@ the real APK test, total memory limits and the remaining device checks.
   project does not pretend that every TikTok release has the same internals.
 
 An x86 emulator can build and inspect the manager, but it cannot validate ARM
-native libraries or device-specific TikTok behavior. The ARMv7 results above
-describe the tested device, not every TikTok release or custom module.
+native libraries or device-specific TikTok behavior. Device checks apply to the
+tested configuration; module compatibility also depends on its code and the
+TikTok version.
 
 ## ▣ Trust and privacy
 
@@ -208,13 +212,6 @@ place.
 - [`docs/NFR_METHOD.md`](docs/NFR_METHOD.md) — performance test method
 - [`docs/adr/`](docs/adr/) — recorded architecture decisions
 - [`site/descriptors/README.md`](site/descriptors/README.md) — catalog descriptors
-
-## Status
-
-The stable manager release is 1.0.3. ARM64 and ARMv7 payloads are included in the
-release APK. Bundled modules have been verified on ARMv7; one tested custom
-module remains incompatible. See [the 1.0.3 release notes](docs/releases/1.0.3.md)
-for the release contents and checks.
 
 ## License
 
