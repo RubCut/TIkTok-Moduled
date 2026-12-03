@@ -15,7 +15,7 @@
 </p>
 
 TModules is an Android app for patching a TikTok APK with a runtime, then
-installing and managing DEX modules. The current stable manager is **1.0.3**.
+installing and managing DEX modules. The current stable manager is **1.0.4**.
 It supports ARM64 and ARMv7 devices; existing DEX modules do not need an
 architecture-specific rebuild.
 
@@ -24,7 +24,7 @@ architecture-specific rebuild.
 > Android may require uninstalling the original TikTok before installing the
 > patched APK. Back up anything important first.
 
-**[Download TModules 1.0.3](https://github.com/RubCut/TIkTok-Moduled/releases/download/v1.0.3/tmoduled-manager-9.apk)** · [Release notes](docs/releases/1.0.3.md) · [All releases](https://github.com/RubCut/TIkTok-Moduled/releases)
+**[Download TModules 1.0.4](https://github.com/RubCut/TIkTok-Moduled/releases/download/v1.0.4/tmoduled-manager-10.apk)** · [Release notes](docs/releases/1.0.4.md) · [All releases](https://github.com/RubCut/TIkTok-Moduled/releases)
 
 ## ✦ What is it?
 
@@ -53,16 +53,17 @@ The project is designed around three principles:
 - **Safe mode, crash reports, module snapshots and a manager ↔ runtime bridge**.
 - **Bundled sample and configurable region modules** for TikTok.
 - **Per-module factory config files** applied on first install and restored with **Reset config**.
+- **Official catalog with author-hosted modules** updated hourly from approved `module.json` URLs.
 
 ## ▲ Install and patch
 
-1. Download and install [TModules 1.0.3](https://github.com/RubCut/TIkTok-Moduled/releases/download/v1.0.3/tmoduled-manager-9.apk).
+1. Download and install [TModules 1.0.4](https://github.com/RubCut/TIkTok-Moduled/releases/download/v1.0.4/tmoduled-manager-10.apk).
 2. Open **Patcher**, select the original TikTok APK and choose the ABI for your device.
 3. Review the patch plan, then tap **Patch and sign**.
 4. Install the patched APK produced by TModules.
 5. Install modules from **Modules** or **Catalog**, enable the ones you want, and tap **Apply changes**.
 
-The 1.0.3 manager APK is signed with the same certificate as 1.0.2, so it can be
+The 1.0.4 manager APK is signed with the same certificate as 1.0.3, so it can be
 installed as an update while keeping manager data. The patched TikTok APK has its
 own signing key; keep that key backed up for future patched APK updates.
 

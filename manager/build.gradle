@@ -12,8 +12,8 @@ android {
         applicationId 'dev.moduled.manager'
         minSdk rootProject.ext.minSdkVersion
         targetSdk rootProject.ext.targetSdkVersion
-        versionCode 9
-        versionName '1.0.3'
+        versionCode 10
+        versionName '1.0.4'
         // English is the default UI language for every device locale.
         resourceConfigurations += ['en']
     }
