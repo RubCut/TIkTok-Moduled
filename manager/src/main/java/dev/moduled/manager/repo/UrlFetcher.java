@@ -42,7 +42,7 @@ public final class UrlFetcher implements HttpFetcher {
                 connection.setInstanceFollowRedirects(false);
                 connection.setConnectTimeout(timeoutMs);
                 connection.setReadTimeout(timeoutMs);
-                connection.setRequestProperty("User-Agent", "TModules/1.1.0");
+                connection.setRequestProperty("User-Agent", "TModules/1.1.1");
                 int status = connection.getResponseCode();
                 if (status >= 300 && status < 400) {
                     String location = connection.getHeaderField("Location");
@@ -156,7 +156,7 @@ public final class UrlFetcher implements HttpFetcher {
                 connection.setConnectTimeout(timeoutMs);
                 connection.setReadTimeout(timeoutMs);
                 connection.setRequestProperty("Accept", "application/json, */*");
-                connection.setRequestProperty("User-Agent", "TModules/1.1.0");
+                connection.setRequestProperty("User-Agent", "TModules/1.1.1");
                 int status = connection.getResponseCode();
                 if (cancel.isCancelled()) {
                     return -1;

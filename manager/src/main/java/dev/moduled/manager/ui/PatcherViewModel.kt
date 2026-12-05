@@ -16,8 +16,6 @@ import androidx.lifecycle.AndroidViewModel
 import dev.moduled.core.Limits
 import dev.moduled.manager.AppExecutors
 import dev.moduled.manager.TModulesApplication
-import dev.moduled.manager.apkmirror.ApkMirrorClient
-import dev.moduled.manager.apkmirror.OriginalApkVerifier
 import dev.moduled.manager.notifications.PatcherTaskService
 import dev.moduled.patcher.AbiSupport
 import dev.moduled.patcher.ApkAnalysis
@@ -75,7 +73,6 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
     private var pendingStorePassword: CharArray? = null
     private var pendingKeyPassword: CharArray? = null
     private var pendingAliases: List<String> = emptyList()
-    private var downloadToken = AtomicBoolean(false)
     private var foregroundTask: String? = null
     private var pendingApkExport: PatchOutcome? = null
     private val sessionStartedAt = System.currentTimeMillis()
@@ -211,91 +208,9 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
                 }
                 appendLog("APK read: ${value.packageId} ${value.versionName}")
                 if (input.isBundle) appendLog("Bundle: base + ${input.members.size - 1} splits; ABIs: ${input.abis}")
-                rememberOriginalVersion(value)
                 appendLog("ABI entries: ${value.abis.size}, .so: ${value.nativeLibraries.size}, DEX: ${value.dexEntries.size}")
             }
         }
-    }
-
-    fun downloadLatestApk() {
-        if (state.value.busy) return
-        val generation = ++apkGeneration
-        val operation = AtomicBoolean(false).also { downloadToken.set(true); downloadToken = it }
-        patchGeneration++
-        lastStage = ""
-        clearSelectedInput()
-        log.clear()
-        update { it.copy(busy = true, downloadingApk = true, analysis = null, splitCount = 0, outcome = null,
-            restoredApk = false,
-            error = null, errorDetailsExpanded = false, log = emptyList(),
-            progress = PatcherProgress.indeterminate(app.getString(dev.moduled.manager.R.string.patcher_mirror_resolving))) }
-        startForegroundTask(app.getString(dev.moduled.manager.R.string.patcher_mirror_downloading), ::cancelApkDownload) {
-            executors.background {
-                var downloaded: File? = null
-                var prepared: ApkSet? = null
-                try {
-                    val mirror = ApkMirrorClient()
-                    val apk = mirror.resolve(Build.SUPPORTED_ABIS.toList(), Build.VERSION.SDK_INT, operation)
-                    onMainIfCurrent({ generation == apkGeneration && !operation.get() }) {
-                        appendLog("APKMirror: TikTok ${apk.variant.version} · ${apk.variant.abis.joinToString()}")
-                        setProgressIndeterminate(app.getString(dev.moduled.manager.R.string.patcher_mirror_downloading))
-                    }
-                    downloaded = mirror.download(apk, File(app.storageRoot(), "patcher-input"), operation) { bytes ->
-                        onMainIfCurrent({ generation == apkGeneration && !operation.get() }) {
-                            val stage = app.getString(dev.moduled.manager.R.string.patcher_mirror_bytes,
-                                dev.moduled.ui.Formatters.humanSize(bytes), dev.moduled.ui.Formatters.humanSize(apk.size))
-                            updateProgress((bytes * 100 / apk.size).coerceAtMost(100).toInt(), stage)
-                        }
-                    }
-                    onMainIfCurrent({ generation == apkGeneration && !operation.get() }) {
-                        setProgressIndeterminate(app.getString(dev.moduled.manager.R.string.patcher_mirror_verifying))
-                    }
-                    val result = ApkSet.open(downloaded, File(app.storageRoot(), "patcher-input"))
-                    if (!result.isOk) throw IOException("${result.errorCode()}: ${result.errorMessage()}")
-                    val input = result.value().also { prepared = it }
-                    val analysis = input.base
-                    if (apk.variant.bundle) OriginalApkVerifier.verifyBundle(input, apk)
-                    else OriginalApkVerifier.verify(downloaded, apk, analysis, Build.VERSION.SDK_INT)
-                    if (operation.get()) throw IOException("Download cancelled")
-                    val ready = downloaded
-                    downloaded = null
-                    prepared = null
-                    executors.main {
-                        if (cleared || generation != apkGeneration || operation.get()) { input.close(); ready?.delete(); return@main }
-                        selectedSource = ready
-                        selectedSet = input
-                        selectedApk = analysis.file
-                        rememberOriginalVersion(analysis)
-                        update { it.copy(busy = false, downloadingApk = false, analysis = analysis,
-                            splitCount = input.members.size - 1, error = null,
-                            progress = PatcherProgress.complete(app.getString(dev.moduled.manager.R.string.patcher_mirror_ready))) }
-                        appendLog("Verified original APK: ${analysis.packageId} ${analysis.versionName}; SHA-256 and TikTok signer match")
-                        finishForegroundTask(app.getString(dev.moduled.manager.R.string.patcher_mirror_ready))
-                    }
-                } catch (error: Exception) {
-                    prepared?.close()
-                    downloaded?.delete()
-                    onMainIfCurrent({ generation == apkGeneration && !operation.get() }) {
-                        fail("MIRROR_DOWNLOAD", error.message)
-                    }
-                }
-            }
-        }
-    }
-
-    fun cancelApkDownload() {
-        if (!state.value.downloadingApk) return
-        downloadToken.set(true)
-        apkGeneration++
-        update { it.copy(busy = false, downloadingApk = false,
-            progress = PatcherProgress(), error = null) }
-        appendLog(app.getString(dev.moduled.manager.R.string.patcher_mirror_cancelled))
-        finishForegroundTask(app.getString(dev.moduled.manager.R.string.patcher_mirror_cancelled), notify = false)
-    }
-
-    private fun rememberOriginalVersion(analysis: ApkAnalysis) {
-        if (analysis.packageId == ApkMirrorClient.PACKAGE) app.getSharedPreferences("original-tiktok", 0)
-            .edit().putString("selectedVersion", analysis.versionName).apply()
     }
 
     private fun clearSelectedInput() {
@@ -598,7 +513,6 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
-        downloadToken.set(true)
         finishForegroundTask(app.getString(dev.moduled.manager.R.string.patcher_task_interrupted))
         cleared = true
         signingGeneration++
@@ -969,17 +883,14 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
                 error = PatcherError(summary, safe),
                 outcome = null,
                 progress = if (it.progress.active) it.progress.failed(
-                    if (code == "MIRROR_DOWNLOAD") {
-                        app.getString(dev.moduled.manager.R.string.patcher_mirror_stopped)
-                    } else if (it.progress.indeterminate) {
+                    if (it.progress.indeterminate) {
                         app.getString(dev.moduled.manager.R.string.patcher_failed)
                     } else {
                         app.getString(dev.moduled.manager.R.string.patcher_stopped_at,
                             it.progress.value)
                     }
                 ) else it.progress.copy(visible = false),
-                busy = false,
-                downloadingApk = false
+                busy = false
             )
         }
     }
@@ -989,7 +900,6 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun localizedErrorSummary(code: String?): String = when {
-        code == "MIRROR_DOWNLOAD" -> app.getString(dev.moduled.manager.R.string.patcher_mirror_failed)
         code == "BACKGROUND_TASK" -> app.getString(dev.moduled.manager.R.string.patcher_task_interrupted)
         code == "APK_CHANGED" -> app.getString(dev.moduled.manager.R.string.patcher_error_apk_changed)
         code == "APK_ENTRY_CORRUPT" -> app.getString(dev.moduled.manager.R.string.patcher_error_apk_corrupt)
@@ -1138,7 +1048,6 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
                                     interrupted: (() -> Unit)? = null, start: () -> Unit) {
         try {
             foregroundTask = PatcherTaskService.submit(app, title, interrupted = interrupted ?: {
-                downloadToken.set(true)
                 apkGeneration++
                 patchGeneration++
                 fail("BACKGROUND_TASK", null)
@@ -1191,7 +1100,6 @@ data class PatcherUiState(
     val payloadChecked: Boolean = false,
     val signing: SigningUiState = SigningUiState.LOADING,
     val busy: Boolean = false,
-    val downloadingApk: Boolean = false,
     val progress: PatcherProgress = PatcherProgress(),
     val log: List<String> = emptyList(),
     val logExpanded: Boolean = false,

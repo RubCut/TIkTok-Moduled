@@ -7,7 +7,7 @@
     <string name="settings_section_behavior_summary">Start screen and TikTok restart after applying changes</string>
     <string name="settings_section_updates">Updates</string>
     <string name="settings_section_updates_summary">Manager updates and automatic catalog refresh</string>
-    <string name="settings_section_notifications_summary">Android permission and alerts for modules and TikTok</string>
+    <string name="settings_section_notifications_summary">Android permission and module update alerts</string>
     <string name="settings_section_logs">Logs and diagnostics</string>
     <string name="settings_section_logs_summary">Activity logs, error reports, copying and export</string>
     <string name="settings_section_access">Access and permissions</string>
@@ -20,7 +20,7 @@
     <string name="settings_theme_dynamic_description">Use wallpaper colors on Android 12 and later. Earlier versions use the standard palette.</string>
     <string name="settings_manager_updates">Manager</string>
     <string name="settings_manual_updates_description">Open the update screen to check releases, read changes and choose a download.</string>
-    <string name="settings_updates_independent_note">Module and TikTok update alerts are configured separately in Notifications. Turning off manager checks does not turn off those alerts. Catalog refresh only updates the list; it does not install modules.</string>
+    <string name="settings_updates_independent_note">Module update alerts are configured separately in Notifications. Turning off manager checks does not turn off those alerts. Catalog refresh only updates the list; it does not install modules.</string>
     <string name="settings_notification_permission">System permission</string>
     <string name="settings_notification_permission_description">Allow notifications in Android to see download and patch progress and enabled update alerts. Each notification category can also be configured there.</string>
     <string name="settings_notifications_enabled">Notifications are allowed in Android. Individual categories may still be turned off.</string>

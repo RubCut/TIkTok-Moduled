@@ -1,9 +1,6 @@
 package dev.moduled.manager.notifications
 
-import android.content.pm.PackageManager
-import android.os.Build
 import dev.moduled.manager.TModulesApplication
-import dev.moduled.manager.apkmirror.ApkMirrorClient
 import dev.moduled.manager.repo.CatalogClient
 import dev.moduled.manager.repo.HttpFetcher
 import dev.moduled.manager.repo.OfficialRepository
@@ -16,8 +13,7 @@ import dev.moduled.manager.update.UpdateClient
 import java.util.concurrent.atomic.AtomicBoolean
 
 class UpdateChecks(private val app: TModulesApplication,
-                   private val fetcher: HttpFetcher = UrlFetcher(),
-                   private val mirror: ApkMirrorClient = ApkMirrorClient()) {
+                   private val fetcher: HttpFetcher = UrlFetcher()) {
     /** Returns whether a failed source needs a later retry. Independent checks do not suppress each other. */
     fun run(cancel: AtomicBoolean): Boolean {
         var retry = false
@@ -33,27 +29,6 @@ class UpdateChecks(private val app: TModulesApplication,
         }
         if (app.settings().notifyModuleUpdates() && !cancel.get()) {
             try { if (checkModules(cancel)) retry = true } catch (_: Exception) { retry = true }
-        }
-        if (app.settings().notifyTikTokUpdates() && !cancel.get()) {
-            try {
-                val latest = mirror.latest(cancel)
-                val preferences = app.getSharedPreferences("original-tiktok", 0)
-                val observed = preferences.getString("observedVersion", null)
-                val installed = try { app.packageManager.getPackageInfo(ApkMirrorClient.PACKAGE, 0).versionName }
-                    catch (_: PackageManager.NameNotFoundException) { null }
-                val selected = preferences.getString("selectedVersion", null)
-                val baseline = listOfNotNull(observed, installed, selected).maxWithOrNull(ApkMirrorClient::compareVersions)
-                if (!cancel.get() && app.settings().notifyTikTokUpdates()) {
-                    if (baseline == null) preferences.edit().putString("observedVersion", latest.version).apply()
-                    else if (ApkMirrorClient.compareVersions(latest.version, baseline) > 0) {
-                        // Version ordering uses dotted numbers, not APKMirror's per-variant versionCode.
-                        val key = versionKey(latest.version)
-                        if (ManagerNotifications.originalUpdate(app, latest.version, key)) {
-                            preferences.edit().putString("observedVersion", latest.version).apply()
-                        }
-                    }
-                }
-            } catch (_: Exception) { retry = true }
         }
         return retry
     }
@@ -98,7 +73,5 @@ class UpdateChecks(private val app: TModulesApplication,
                 module.state.sourceUrl == source
             else OfficialRepository.isOfficial(source) || enabledSources == 1
 
-        internal fun versionKey(version: String): Long = version.split('.').take(4)
-            .let { parts -> (0..3).fold(0L) { result, index -> result * 10000 + (parts.getOrNull(index)?.toLongOrNull() ?: 0).coerceIn(0, 9999) } }
     }
 }

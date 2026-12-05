@@ -25,6 +25,7 @@ public final class SettingsStore {
     public static final String KEY_AUTO_CHECK_UPDATES = "autoCheckUpdates";
     public static final String KEY_AUTO_REFRESH_CATALOG = "autoRefreshCatalog";
     public static final String KEY_NOTIFY_MODULE_UPDATES = "notifyModuleUpdates";
+    /** Legacy preference retained for stored settings; no longer schedules checks. */
     public static final String KEY_NOTIFY_TIKTOK_UPDATES = "notifyTikTokUpdates";
     public static final String KEY_RESTART_AFTER_APPLY = "restartAfterApply";
     public static final String KEY_START_SCREEN = "startScreen";

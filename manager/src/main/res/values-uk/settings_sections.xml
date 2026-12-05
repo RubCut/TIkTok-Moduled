@@ -7,7 +7,7 @@
     <string name="settings_section_behavior_summary">Початковий екран і перезапуск TikTok після застосування змін</string>
     <string name="settings_section_updates">Оновлення</string>
     <string name="settings_section_updates_summary">Оновлення менеджера й автоматичне оновлення каталогу</string>
-    <string name="settings_section_notifications_summary">Дозвіл Android і сповіщення про модулі та TikTok</string>
+    <string name="settings_section_notifications_summary">Дозвіл Android і сповіщення про оновлення модулів</string>
     <string name="settings_section_logs">Журнали та діагностика</string>
     <string name="settings_section_logs_summary">Журнали роботи, звіти про помилки, копіювання й експорт</string>
     <string name="settings_section_access">Доступ і дозволи</string>
@@ -20,7 +20,7 @@
     <string name="settings_theme_dynamic_description">Кольори шпалер на Android 12 і новіших. На старіших версіях — стандартна палітра.</string>
     <string name="settings_manager_updates">Менеджер</string>
     <string name="settings_manual_updates_description">Відкрити екран оновлень: перевірити випуски, прочитати зміни й вибрати завантаження.</string>
-    <string name="settings_updates_independent_note">Сповіщення про оновлення модулів і TikTok налаштовуються окремо в розділі «Сповіщення». Вимкнення перевірок менеджера їх не вимикає. Оновлення каталогу змінює лише список, а не встановлює модулі.</string>
+    <string name="settings_updates_independent_note">Сповіщення про оновлення модулів налаштовуються окремо в розділі «Сповіщення». Вимкнення перевірок менеджера їх не вимикає. Оновлення каталогу змінює лише список, а не встановлює модулі.</string>
     <string name="settings_notification_permission">Системний дозвіл</string>
     <string name="settings_notification_permission_description">Дозвольте сповіщення в Android, щоб бачити перебіг завантаження й патча, а також вибрані сповіщення про оновлення. Там само можна налаштувати кожну категорію окремо.</string>
     <string name="settings_notifications_enabled">Сповіщення дозволено в Android. Окремі категорії все ще можуть бути вимкнені.</string>

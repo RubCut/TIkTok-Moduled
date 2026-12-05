@@ -1,6 +1,7 @@
 package dev.moduled.manager.notifications
 
 import android.app.NotificationManager
+import android.app.NotificationChannel
 import android.app.job.JobScheduler
 import android.content.Context
 import dev.moduled.manager.TModulesApplication
@@ -32,10 +33,10 @@ class ManagerNotificationsTest {
     @Test fun blockedNotificationsDoNotConsumeAnUpdate() {
         val manager = app.getSystemService(NotificationManager::class.java)
         shadowOf(manager).setNotificationsEnabled(false)
-        assertFalse(ManagerNotifications.originalUpdate(app, "48.1.3", 48103))
-        assertFalse(app.getSharedPreferences("update-notifications", 0).contains("original"))
+        assertFalse(ManagerNotifications.moduleUpdate(app, "one", "First", "2.0", 2))
+        assertFalse(app.getSharedPreferences("update-notifications", 0).contains("module:one"))
         shadowOf(manager).setNotificationsEnabled(true)
-        assertTrue(ManagerNotifications.originalUpdate(app, "48.1.3", 48103))
+        assertTrue(ManagerNotifications.moduleUpdate(app, "one", "First", "2.0", 2))
     }
 
     @Test fun backgroundJobsArePersistedNetworkConstrainedAndRespectAllToggles() {
@@ -48,13 +49,24 @@ class ManagerNotificationsTest {
         assertTrue(periodic.isRequireBatteryNotLow)
         app.settings().setBoolean(SettingsStore.KEY_AUTO_CHECK_UPDATES, false)
         app.settings().setBoolean(SettingsStore.KEY_NOTIFY_MODULE_UPDATES, false)
-        app.settings().setBoolean(SettingsStore.KEY_NOTIFY_TIKTOK_UPDATES, false)
+        app.settings().setBoolean(SettingsStore.KEY_NOTIFY_TIKTOK_UPDATES, true)
         UpdateCheckService.schedule(app, true)
         assertTrue(app.getSystemService(JobScheduler::class.java).allPendingJobs.isEmpty())
     }
 
+    @Test fun legacyOriginalChannelIsRemovedAndExistingChannelsKeepTheirSettings() {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("original-tiktok-updates", "Original", NotificationManager.IMPORTANCE_DEFAULT))
+        val before = manager.getNotificationChannel(ManagerNotifications.MODULES)
+        ManagerNotifications.createChannels(app)
+        assertNull(manager.getNotificationChannel("original-tiktok-updates"))
+        assertEquals(setOf(ManagerNotifications.PROGRESS, ManagerNotifications.MODULES, ManagerNotifications.MANAGER),
+            manager.notificationChannels.map { it.id }.toSet())
+        assertEquals(before.importance, manager.getNotificationChannel(ManagerNotifications.MODULES).importance)
+    }
+
     @Test fun progressContainsActualPercentageAndOpensPatcher() {
-        val notification = ManagerNotifications.progress(app, "Downloading TikTok", "40 MiB / 100 MiB", 40)
+        val notification = ManagerNotifications.progress(app, "Patching APK", "Packing APK", 40)
         assertEquals(40, notification.extras.getInt("android.progress"))
         assertEquals(100, notification.extras.getInt("android.progressMax"))
         assertFalse(notification.extras.getBoolean("android.progressIndeterminate"))

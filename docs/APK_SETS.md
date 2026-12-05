@@ -2,8 +2,8 @@
 
 The native patcher accepts an APK or an unencrypted ZIP-based APKM, XAPK or APKS
 containing one base APK and its configuration/feature splits. Selection uses
-Android's document picker. APKMirror discovery also accepts compatible bundle
-variants and prefers a standalone APK when the architecture rank is equal.
+Android's document picker. Download a coherent APK or bundle from a source you
+trust before selecting it; the manager no longer downloads from APKMirror.
 
 Every APK in a set is analyzed and its signature verified. Members must use the
 same package, version code and signer certificates. There must be exactly one
@@ -58,10 +58,10 @@ the official catalog is identified by its `catalogUrl` instead.
 - Xvfb captures covered English, Russian and Ukrainian native screens, TikTok
   OLED black/pink colors, and the adaptive cube launcher icon without a white
   frame. No module ZIPs or obsolete bundled installer class were in the APK.
-- APKMirror returned HTTP 403 from the test network. Native discovery/download
-  remains subject to its network/browser checks; the app provides VPN guidance
-  and local file selection. Full TikTok ARM/device acceptance is not established
-  by the x86_64 bundle fixture.
+- APKMirror returned HTTP 403 from the test network. Its native discovery/download
+  integration has since been removed, together with original TikTok update checks.
+  Local file selection remains available. Full TikTok ARM/device acceptance is not
+  established by the x86_64 bundle fixture.
 
-The local manager remains version `1.0.4` / version code `10`, signed with the
-existing main certificate. No release publication is part of this verification.
+That acceptance run used version `1.0.4` / version code `10`, signed with the
+existing main certificate. Release publication was not part of that verification.

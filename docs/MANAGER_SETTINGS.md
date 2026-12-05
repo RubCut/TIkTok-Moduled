@@ -15,8 +15,10 @@ button remain available while reading longer descriptions.
 
 Settings retain their existing keys, defaults and on-disk format. A change only
 updates the visible selection after saving succeeds; a failed write shows the
-existing error message. Only the three background-check switches reschedule
-update jobs. Manager, module and original TikTok checks remain independent.
+existing error message. Only the manager and module background-check switches
+reschedule update jobs, and their checks remain independent. Original TikTok
+checks and their notification switch were removed with the APKMirror integration;
+legacy stored values are retained but do not schedule jobs or network requests.
 Descriptions distinguish catalog refresh from installation and explain Android
 notification permission and individual channels. Choosing language opens the
 existing Android app-language settings on Android 13 and later.

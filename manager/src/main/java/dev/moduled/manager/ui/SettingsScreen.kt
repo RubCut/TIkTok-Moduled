@@ -243,7 +243,6 @@ internal fun SettingsScreen(
 
                 SettingsSection.NOTIFICATIONS -> {
                     var moduleUpdates by remember { mutableStateOf(settings.notifyModuleUpdates()) }
-                    var tikTokUpdates by remember { mutableStateOf(settings.notifyTikTokUpdates()) }
                     var notificationsEnabled by remember { mutableStateOf(ManagerNotifications.enabled(context)) }
                     val lifecycle = LocalLifecycleOwner.current.lifecycle
                     DisposableEffect(lifecycle) {
@@ -274,13 +273,6 @@ internal fun SettingsScreen(
                             supporting = stringResource(R.string.notifications_modules_note),
                             checked = moduleUpdates,
                             onChange = { saveToggle(SettingsStore.KEY_NOTIFY_MODULE_UPDATES, it, { moduleUpdates = it }, reschedule = true) },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        SettingToggle(
-                            title = stringResource(R.string.notifications_tiktok),
-                            supporting = stringResource(R.string.notifications_tiktok_note),
-                            checked = tikTokUpdates,
-                            onChange = { saveToggle(SettingsStore.KEY_NOTIFY_TIKTOK_UPDATES, it, { tikTokUpdates = it }, reschedule = true) },
                         )
                         SupportingText(stringResource(R.string.settings_notifications_note))
                     }

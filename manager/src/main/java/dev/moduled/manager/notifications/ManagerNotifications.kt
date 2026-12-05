@@ -21,17 +21,17 @@ object ManagerNotifications {
     const val PROGRESS = "patcher-progress"
     const val MODULES = "module-updates"
     const val MANAGER = "manager-updates"
-    const val TIKTOK = "original-tiktok-updates"
+    private const val LEGACY_TIKTOK = "original-tiktok-updates"
     const val TASK_ID = 4100
     const val EXTRA_DESTINATION = "notificationDestination"
 
     @JvmStatic fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
+        manager.deleteNotificationChannel(LEGACY_TIKTOK)
         manager.createNotificationChannels(listOf(
             NotificationChannel(PROGRESS, context.getString(R.string.notifications_progress), NotificationManager.IMPORTANCE_LOW),
             NotificationChannel(MODULES, context.getString(R.string.notifications_modules), NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel(MANAGER, context.getString(R.string.notifications_manager), NotificationManager.IMPORTANCE_DEFAULT),
-            NotificationChannel(TIKTOK, context.getString(R.string.notifications_tiktok), NotificationManager.IMPORTANCE_DEFAULT),
         ))
     }
 
@@ -73,11 +73,6 @@ object ManagerNotifications {
     fun moduleUpdate(context: Context, id: String, name: String, version: String, code: Long): Boolean = update(
         context, MODULES, "module:$id", code, context.getString(R.string.notification_module_title),
         context.getString(R.string.notification_module_body, name, version), "catalog",
-    )
-
-    fun originalUpdate(context: Context, version: String, code: Long): Boolean = update(
-        context, TIKTOK, "original", code, context.getString(R.string.notification_tiktok_title),
-        context.getString(R.string.notification_tiktok_body, version), "patcher",
     )
 
     @Synchronized private fun update(context: Context, channel: String, key: String, version: Long,

@@ -50,7 +50,7 @@ class LocalizationResourcesTest {
 
     @Test fun translationsDoNotSilentlyCopyEnglishSentences() {
         val invariant = setOf("app_name", "patcher_section_apk", "patcher_info_abi", "patcher_info_sha256",
-            "patcher_mirror_bytes", "patcher_report_header_collapsed", "patcher_report_header_expanded",
+            "patcher_report_header_collapsed", "patcher_report_header_expanded",
             "card_version_value")
         val resources = File(root, "manager/src/main/res")
         val baseline = strings(File(resources, "values"))

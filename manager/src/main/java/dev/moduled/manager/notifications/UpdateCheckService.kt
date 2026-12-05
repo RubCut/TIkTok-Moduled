@@ -22,7 +22,7 @@ class UpdateCheckService : JobService() {
             val app = context.applicationContext as TModulesApplication
             val settings = app.settings()
             val scheduler = context.getSystemService(JobScheduler::class.java)
-            if (!settings.autoCheckUpdates() && !settings.notifyModuleUpdates() && !settings.notifyTikTokUpdates()) {
+            if (!settings.autoCheckUpdates() && !settings.notifyModuleUpdates()) {
                 scheduler.cancel(PERIODIC_JOB)
                 scheduler.cancel(ENTRY_JOB)
                 return

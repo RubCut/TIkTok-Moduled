@@ -2,7 +2,6 @@ package dev.moduled.manager.storage
 
 import android.app.NotificationManager
 import dev.moduled.manager.TModulesApplication
-import dev.moduled.manager.apkmirror.ApkMirrorClient
 import dev.moduled.manager.notifications.UpdateChecks
 import dev.moduled.manager.repo.HttpFetcher
 import dev.moduled.manager.repo.OfficialRepository
@@ -27,7 +26,6 @@ class BackgroundUpdatesTest {
         val requests = mutableListOf<String>()
         var beforeDescriptor: (() -> Unit)? = null
         var failManager = false
-        var original = "48.1.3"
         override fun fetch(url: String, maxBytes: Long, timeoutMs: Int, maxRedirects: Int, cancel: BooleanArray?): ByteArray {
             requests += url
             return when {
@@ -35,11 +33,10 @@ class BackgroundUpdatesTest {
                     if (failManager) throw IOException("offline")
                     "[]"
                 }
-                url == ApkMirrorClient.LISTING -> """<h5 class="appRowTitle"><a href="${ApkMirrorClient.LISTING}tiktok-release-release/">TikTok $original</a></h5>"""
                 url == OfficialRepository.PRESENTATION_URL -> """{"schemaVersion":1,"name":"Test","modules":[{"id":"sample.module","name":"Sample","description":"Test","manifestUrl":"https://example.com/module.json"}]}"""
                 url == "https://example.com/module.json" -> {
                     beforeDescriptor?.invoke()
-                    TestModulePackage.manifest("sample.module", "2.0", 2, 1, "Example", ApkMirrorClient.PACKAGE)
+                    TestModulePackage.manifest("sample.module", "2.0", 2, 1, "Example", "com.zhiliaoapp.musically")
                         .removeSuffix("}") + ",\"downloadUrl\":\"https://example.com/module.zip\",\"archiveSha256\":\"${"a".repeat(64)}\"}"
                 }
                 else -> throw AssertionError("Unexpected request: $url")
@@ -58,7 +55,6 @@ class BackgroundUpdatesTest {
 
     @Test fun minimalCatalogUsesDescriptorAndNotifiesOnlyNewInstalledVersionsWithoutDownloading() {
         installModule()
-        app.settings().setBoolean(SettingsStore.KEY_NOTIFY_TIKTOK_UPDATES, false)
         val transport = Transport()
         assertFalse(UpdateChecks(app, transport).run(AtomicBoolean(false)))
         assertTrue(transport.requests.contains("https://example.com/module.json"))
@@ -73,7 +69,6 @@ class BackgroundUpdatesTest {
             if (remove) RepositoryStore(app.repositoryRoot()).setEnabled(OfficialRepository.CATALOG_URL, true)
             installIfNeeded()
             app.settings().setBoolean(SettingsStore.KEY_AUTO_CHECK_UPDATES, false)
-            app.settings().setBoolean(SettingsStore.KEY_NOTIFY_TIKTOK_UPDATES, false)
             val transport = Transport().apply { beforeDescriptor = {
                 val store = RepositoryStore(app.repositoryRoot())
                 if (remove) store.removeSource(OfficialRepository.CATALOG_URL) else store.setEnabled(OfficialRepository.CATALOG_URL, false)
@@ -87,30 +82,30 @@ class BackgroundUpdatesTest {
         if (!ModuleStore(app.modulesRoot()).get("sample.module").isOk) installModule()
     }
 
-    @Test fun originalUsesFirstSuccessfulCheckAsBaselineThenAlertsOnceAndSurvivesOtherSourceFailure() {
-        app.settings().setBoolean(SettingsStore.KEY_NOTIFY_MODULE_UPDATES, false)
+    @Test fun moduleUpdatesStillNotifyOnceWhenManagerCheckFails() {
+        installModule()
         val transport = Transport().apply { failManager = true }
-        val checks = UpdateChecks(app, transport, ApkMirrorClient(transport))
-        assertTrue(checks.run(AtomicBoolean(false)))
-        assertTrue(shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.isEmpty())
-        transport.original = "48.2.0"
+        val checks = UpdateChecks(app, transport)
         assertTrue(checks.run(AtomicBoolean(false)))
         assertEquals(1, shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.size)
-        checks.run(AtomicBoolean(false))
+        assertTrue(checks.run(AtomicBoolean(false)))
         assertEquals(1, shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.size)
-        transport.original = "48.1.3"
-        checks.run(AtomicBoolean(false))
-        assertEquals("48.2.0", app.getSharedPreferences("original-tiktok", 0).getString("observedVersion", null))
     }
 
     @Test fun cancellationAndDisabledChecksMakeNoRequests() {
         val transport = Transport()
-        assertFalse(UpdateChecks(app, transport, ApkMirrorClient(transport)).run(AtomicBoolean(true)))
+        assertFalse(UpdateChecks(app, transport).run(AtomicBoolean(true)))
         assertTrue(transport.requests.isEmpty())
         app.settings().setBoolean(SettingsStore.KEY_AUTO_CHECK_UPDATES, false)
         app.settings().setBoolean(SettingsStore.KEY_NOTIFY_MODULE_UPDATES, false)
-        app.settings().setBoolean(SettingsStore.KEY_NOTIFY_TIKTOK_UPDATES, false)
-        assertFalse(UpdateChecks(app, transport, ApkMirrorClient(transport)).run(AtomicBoolean(false)))
+        // An enabled preference left by an older release must not trigger any requests or retries.
+        app.settings().setBoolean(SettingsStore.KEY_NOTIFY_TIKTOK_UPDATES, true)
+        val legacy = app.getSharedPreferences("original-tiktok", 0)
+        legacy.edit().putString("observedVersion", "48.1.3").putString("selectedVersion", "48.0.4").commit()
+        assertFalse(UpdateChecks(app, transport).run(AtomicBoolean(false)))
         assertTrue(transport.requests.isEmpty())
+        assertTrue(app.settings().notifyTikTokUpdates())
+        assertEquals("48.1.3", legacy.getString("observedVersion", null))
+        assertEquals("48.0.4", legacy.getString("selectedVersion", null))
     }
 }

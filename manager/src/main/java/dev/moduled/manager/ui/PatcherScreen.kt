@@ -23,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -61,7 +60,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.moduled.patcher.ApkAnalysis
 import dev.moduled.patcher.PatchOutcome
 import dev.moduled.ui.Clipboard
-import dev.moduled.manager.apkmirror.ApkMirrorClient
 
 /**
  * Content-only Material 3 patcher tab. The host owns the toolbar, insets and
@@ -156,7 +154,7 @@ fun PatcherScreen(
             ),
         verticalArrangement = Arrangement.spacedBy(ModuledSpacing.section)
     ) {
-        ApkSourceCard(state, viewModel, apkPicker)
+        ApkSourceCard(state, apkPicker)
         if (state.progress.visible) {
             ProgressCard(state.progress)
         }
@@ -181,9 +179,8 @@ fun PatcherScreen(
 }
 
 @Composable
-private fun ApkSourceCard(state: PatcherUiState, viewModel: PatcherViewModel,
-                          apkPicker: androidx.activity.result.ActivityResultLauncher<Array<String>>) {
-    val context = LocalContext.current
+private fun ApkSourceCard(state: PatcherUiState,
+                           apkPicker: androidx.activity.result.ActivityResultLauncher<Array<String>>) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -209,33 +206,12 @@ private fun ApkSourceCard(state: PatcherUiState, viewModel: PatcherViewModel,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
-            Text(stringResource(dev.moduled.manager.R.string.patcher_mirror_vpn),
-                style = MaterialTheme.typography.labelLarge)
             ActionFlow {
-                Button(enabled = !state.busy, onClick = viewModel::downloadLatestApk) {
-                    Icon(Icons.Default.Download, null, Modifier.size(ExpressiveActionDefaults.iconSize))
-                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                    Text(stringResource(dev.moduled.manager.R.string.patcher_mirror_download))
-                }
-                OutlinedButton(enabled = !state.busy, onClick = {
+                Button(enabled = !state.busy, onClick = {
                     try { apkPicker.launch(arrayOf("*/*")) }
                     catch (_: android.content.ActivityNotFoundException) { apkPicker.launch(arrayOf("*/*")) }
-                }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer)) {
+                }) {
                     Text(stringResource(dev.moduled.manager.R.string.patcher_fab_pick))
-                }
-                if (state.downloadingApk) TextButton(onClick = viewModel::cancelApkDownload,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer)) {
-                    Text(stringResource(dev.moduled.manager.R.string.action_cancel))
-                }
-                if (state.error?.technical?.startsWith("MIRROR_DOWNLOAD") == true) {
-                    TextButton(onClick = {
-                        try { startActivity(context, Intent(Intent.ACTION_VIEW, android.net.Uri.parse(ApkMirrorClient.LISTING))) }
-                        catch (_: android.content.ActivityNotFoundException) {
-                            Toast.makeText(context, dev.moduled.manager.R.string.patcher_mirror_no_browser, Toast.LENGTH_LONG).show()
-                        }
-                    }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer)) {
-                        Text(stringResource(dev.moduled.manager.R.string.patcher_mirror_browser))
-                    }
                 }
             }
         }
@@ -348,8 +324,7 @@ private fun ErrorCard(
     ) {
         Column(Modifier.padding(ModuledSpacing.card), verticalArrangement = Arrangement.spacedBy(ModuledSpacing.item)) {
             Text(
-                stringResource(if (error.technical.startsWith("MIRROR_DOWNLOAD"))
-                    dev.moduled.manager.R.string.patcher_mirror_stopped else dev.moduled.manager.R.string.patcher_failed),
+                stringResource(dev.moduled.manager.R.string.patcher_failed),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer
             )
