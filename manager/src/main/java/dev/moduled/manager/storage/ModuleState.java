@@ -17,9 +17,7 @@ public final class ModuleState {
         /** Локальный файл, выбранный пользователем. */
         LOCAL_FILE,
         /** Репозиторий из каталога. */
-        REPOSITORY,
-        /** Комплектный модуль поставки (регион, внутренний менеджер). */
-        BUNDLED
+        REPOSITORY
     }
 
     public boolean enabled;
@@ -33,8 +31,6 @@ public final class ModuleState {
     public boolean trustConfirmed;
     /** Поколение снимка, в которое модуль попал последний раз. */
     public long appliedGeneration;
-    /** Комплектный модуль отображается с отметкой «комплектный» (§11). */
-    public boolean bundled;
 
     public ModuleState copy() {
         ModuleState copy = new ModuleState();
@@ -47,7 +43,6 @@ public final class ModuleState {
         copy.authorKeyFingerprint = authorKeyFingerprint;
         copy.trustConfirmed = trustConfirmed;
         copy.appliedGeneration = appliedGeneration;
-        copy.bundled = bundled;
         return copy;
     }
 
@@ -63,7 +58,6 @@ public final class ModuleState {
         map.put("authorKeyFingerprint", authorKeyFingerprint);
         map.put("trustConfirmed", trustConfirmed);
         map.put("appliedGeneration", appliedGeneration);
-        map.put("bundled", bundled);
         return JsonWriter.writeValue(map);
     }
 
@@ -87,7 +81,6 @@ public final class ModuleState {
         state.authorKeyFingerprint = asString(map.get("authorKeyFingerprint"), "");
         state.trustConfirmed = Boolean.TRUE.equals(map.get("trustConfirmed"));
         state.appliedGeneration = asLong(map.get("appliedGeneration"), 0);
-        state.bundled = Boolean.TRUE.equals(map.get("bundled"));
         return state;
     }
 
@@ -96,6 +89,8 @@ public final class ModuleState {
     }
 
     private static Origin parseOrigin(String value) {
+        // Legacy BUNDLED states remain installed with their trust/configuration intact.
+        if ("BUNDLED".equals(value)) return Origin.LOCAL_FILE;
         try {
             return Origin.valueOf(value);
         } catch (IllegalArgumentException e) {

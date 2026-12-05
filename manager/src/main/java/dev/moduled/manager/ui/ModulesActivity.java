@@ -155,9 +155,6 @@ public final class ModulesActivity extends BaseScreenActivity {
         install.setIconResource(R.drawable.ic_extension);
         install.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
         inner.addView(install, Widgets.matchWidth(this, 8));
-        inner.addView(Widgets.outlinedButton(this,
-                getString(R.string.modules_install_bundled), v -> showBundledDialog()),
-                Widgets.matchWidth(this, 8));
 
         LinearLayout secondary = Widgets.row(this);
         MaterialButton restart = Widgets.textButton(this,
@@ -239,51 +236,6 @@ public final class ModulesActivity extends BaseScreenActivity {
                     }
                     AppExecutors.get().main(() -> refresh(true));
                 }));
-    }
-
-    /**
-     * Комплектные модули (§11.11, §16.1): устанавливаются обычным порядком и
-     * остаются выключенными до явного подтверждения доверия.
-     */
-    private void showBundledDialog() {
-        List<String> assets = dev.moduled.manager.BundledModules.list(this);
-        if (assets.isEmpty()) {
-            Dialogs.showError(this, getString(R.string.modules_install_bundled),
-                    getString(R.string.modules_bundled_none));
-            return;
-        }
-        String[] items = assets.toArray(new String[0]);
-        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.modules_install_bundled)
-                .setItems(items, (dialog, which) -> runBundledInstall(items[which], false, false))
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
-    }
-
-    private void runBundledInstall(String assetName, boolean confirmReplace, boolean confirmNewKey) {
-        AppExecutors.get().background(() -> {
-            Result<InstallOutcome> result = dev.moduled.manager.BundledModules.install(
-                    this, app(), assetName, confirmReplace, confirmNewKey);
-            AppExecutors.get().main(() -> {
-                if (isFinishing() || isDestroyed()) {
-                    return;
-                }
-                if (result.isOk()) {
-                    snack(getString(R.string.modules_new_installed_disabled));
-                } else if ("INSTALL_REQUIRES_CONFIRMATION".equals(result.errorCode())) {
-                    // PKG-06: повторная попытка только после явного подтверждения.
-                    Dialogs.confirmReplaceModule(this, assetName, result.errorMessage(),
-                            () -> runBundledInstall(assetName, true, confirmNewKey));
-                } else if ("INSTALL_KEY_CHANGED".equals(result.errorCode())) {
-                    Dialogs.confirmReplaceModule(this, assetName, result.errorMessage(),
-                            () -> runBundledInstall(assetName, confirmReplace, true));
-                } else {
-                    Dialogs.showError(this, getString(R.string.state_error),
-                            result.errorCode() + ": " + result.errorMessage());
-                }
-                refresh(true);
-            });
-        });
     }
 
     private void restartHost() {
@@ -529,13 +481,9 @@ public final class ModulesActivity extends BaseScreenActivity {
 
         void bind(final ModuleRecord record) {
             boolean broken = brokenState(record);
-            boolean bundled = record.state.bundled;
             name.setText(record.manifest.name);
             StringBuilder metaText = new StringBuilder(record.id())
                     .append(" · ").append(record.manifest.version);
-            if (bundled) {
-                metaText.append(" · ").append(getString(R.string.modules_bundled_badge));
-            }
             meta.setText(metaText.toString());
 
             iconSlot.removeAllViews();

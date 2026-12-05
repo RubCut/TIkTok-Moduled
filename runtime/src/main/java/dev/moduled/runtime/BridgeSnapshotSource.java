@@ -157,8 +157,8 @@ public final class BridgeSnapshotSource implements SnapshotSource {
         File existing = local.value();
         try {
             if (existing.isFile()) {
-                byte[] data = Files.readAllBytes(existing.toPath());
-                if (Hashing.sha256Hex(data).equalsIgnoreCase(entry.dexSha256)) {
+                if (Hashing.sha256Hex(existing.toPath(), dev.moduled.core.Limits.MAX_DEX_BYTES)
+                        .equalsIgnoreCase(entry.dexSha256)) {
                     if (!existing.setWritable(false, false)) {
                         return Result.fail("DEX_NOT_READ_ONLY", "Cannot protect cached DEX: " + existing);
                     }

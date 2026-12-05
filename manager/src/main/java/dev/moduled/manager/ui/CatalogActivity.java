@@ -73,7 +73,6 @@ public final class CatalogActivity extends BaseScreenActivity {
         LinearLayout content = Widgets.content(card);
         content.addView(Widgets.eyebrow(this, getString(R.string.catalog_soon_available)));
         addFeature(content, R.drawable.ic_download, R.string.catalog_soon_item_file);
-        addFeature(content, R.drawable.ic_extension, R.string.catalog_soon_item_bundled);
         addFeature(content, R.drawable.ic_settings, R.string.catalog_soon_item_card);
         addFeature(content, R.drawable.ic_build, R.string.catalog_soon_item_patch);
         return card;

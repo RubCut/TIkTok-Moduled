@@ -78,8 +78,12 @@ public class PatcherEngineTest {
     }
 
     private File buildFakeApk() throws Exception {
-        File apk = folder.newFile("host.apk");
-        byte[] manifest = TestAxml.manifest(PACKAGE, VERSION_CODE, VERSION_NAME,
+        return buildFakeApk("host.apk", VERSION_CODE, VERSION_NAME);
+    }
+
+    private File buildFakeApk(String filename, long versionCode, String versionName) throws Exception {
+        File apk = folder.newFile(filename);
+        byte[] manifest = TestAxml.manifest(PACKAGE, versionCode, versionName,
                 APP_CLASS, AUTHORITIES, LAUNCHER, 28, 35);
         try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(apk))) {
             addDeflated(out, "AndroidManifest.xml", manifest);
@@ -140,6 +144,26 @@ public class PatcherEngineTest {
                 null, "AA:BB:CC:DD", null);
     }
 
+    @Test public void genericPatchUsesManifestVersionsWithoutAReleaseAllowlist() throws Exception {
+        String[] versions = {"30.4.3", "48.1.3", "111.2.3"};
+        long[] codes = {30430000L, 2024801030L, 2100000011L};
+        for (int i = 0; i < versions.length; i++) {
+            File input = buildFakeApk("generic-" + i + ".apk", codes[i], versions[i]);
+            Result<PatchPlan> planned = engine.plan(input, null, Arrays.asList(AbiSupport.ARM64_V8A),
+                    null, null, null);
+            assertTrue(planned.errorMessage(), planned.isOk());
+            assertTrue(planned.value().toText(), planned.value().canProceed());
+            Result<PatchOutcome> patched = engine.patch(planned.value(), input, keyDir,
+                    SigningKeys.DEFAULT_ALIAS, "generic-patched-" + i + ".apk", outDir);
+            assertTrue(patched.errorMessage(), patched.isOk());
+            assertTrue(patched.value().succeeded());
+            Result<ApkAnalysis> result = ApkAnalyzer.analyze(patched.value().output);
+            assertTrue(result.errorMessage(), result.isOk());
+            assertEquals(codes[i], result.value().versionCode);
+            assertEquals(versions[i], result.value().versionName);
+        }
+    }
+
     @Test
     public void analysisReadsHostApk() {
         Result<ApkAnalysis> analysis = ApkAnalyzer.analyze(inputApk);
@@ -159,6 +183,33 @@ public class PatcherEngineTest {
         assertFalse(value.alreadyPatched());
         assertFalse(value.looksLikeSplit);
         assertEquals(64, value.sha256.length());
+    }
+
+    @Test
+    public void rejectsDamagedResourceTableBeforePlanningOrSigning() throws Exception {
+        corruptStoredResourceTable();
+        Result<ApkAnalysis> analysis = ApkAnalyzer.analyze(inputApk);
+        assertFalse("A damaged source must not be offered for patching", analysis.isOk());
+        assertTrue(analysis.errorMessage(), analysis.errorMessage().contains("resources.arsc"));
+        Result<PatchPlan> plan = engine.plan(inputApk, null, Arrays.asList(AbiSupport.ARM64_V8A),
+                null, null, null);
+        assertFalse(plan.isOk());
+        assertEquals(0, outDir.list().length);
+    }
+
+    private void corruptStoredResourceTable() throws Exception {
+        byte[] bytes = Files.readAllBytes(inputApk.toPath());
+        byte[] name = "resources.arsc".getBytes(StandardCharsets.UTF_8);
+        for (int p = 0; p + 30 + name.length < bytes.length; p++) {
+            if (bytes[p] != 0x50 || bytes[p + 1] != 0x4b || bytes[p + 2] != 3 || bytes[p + 3] != 4) continue;
+            int length = (bytes[p + 26] & 255) | (bytes[p + 27] & 255) << 8;
+            if (length != name.length || !Arrays.equals(name, Arrays.copyOfRange(bytes, p + 30, p + 30 + length))) continue;
+            int extra = (bytes[p + 28] & 255) | (bytes[p + 29] & 255) << 8;
+            bytes[p + 30 + length + extra] ^= 0x40;
+            Files.write(inputApk.toPath(), bytes);
+            return;
+        }
+        throw new AssertionError("Resource entry not found");
     }
 
     @Test

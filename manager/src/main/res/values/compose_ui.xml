@@ -27,7 +27,6 @@
     <string name="card_remove_note">Keep the config for a future reinstall, or delete it with the module.</string>
     <string name="card_keep_config">Keep config</string>
     <string name="card_delete_all">Delete everything</string>
-    <string name="card_bundled">Bundled module</string>
     <string name="card_trust_value">Confirmed: %1$s</string>
     <string name="card_trust_unconfirmed">Not confirmed</string>
     <string name="card_source_repository">Repository: %1$s</string>

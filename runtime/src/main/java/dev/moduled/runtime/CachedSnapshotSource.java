@@ -129,13 +129,12 @@ public final class CachedSnapshotSource implements SnapshotSource {
         if (!dexFile.isFile()) {
             return Result.fail("DEX_MISSING", "DEX for module " + entry.id + " missing locally");
         }
-        byte[] dexBytes;
+        String dexHash;
         try {
-            dexBytes = Files.readAllBytes(dexFile.toPath());
+            dexHash = Hashing.sha256Hex(dexFile.toPath(), dev.moduled.core.Limits.MAX_DEX_BYTES);
         } catch (IOException e) {
             return Result.fail("DEX_UNREADABLE", "Could not read DEX: " + e.getMessage());
         }
-        String dexHash = Hashing.sha256Hex(dexBytes);
         if (!dexHash.equalsIgnoreCase(entry.dexSha256)) {
             return Result.fail("DEX_HASH_MISMATCH",
                     "Local DEX hash for " + entry.id + " does not match snapshot");

@@ -7,6 +7,8 @@ import java.net.URI;
 public final class OfficialRepository {
     public static final String BASE_URL = "https://rubcut.github.io/TModuled-OFRepo/";
     public static final String CATALOG_URL = BASE_URL + "catalog.json";
+    /** Rich native/browser index; the source identity and trust pin stay CATALOG_URL. */
+    public static final String PRESENTATION_URL = BASE_URL + "data/catalog.json";
     public static final String LEGACY_CATALOG_URL = "https://rubcut.github.io/TIkTok-Moduled/catalog.json";
 
     private OfficialRepository() { }

@@ -15,10 +15,10 @@ import top.canyie.pine.PineConfig;
 import top.canyie.pine.callback.MethodHook;
 
 /**
- * Реальный Java/ART backend на Pine 0.3.0.
+ * Реальный Java/ART backend на RubPine.
  *
- * <p>Класс является только адаптером публичного контракта TModules. Код Pine
- * не копируется в проект: он приходит из AAR, а native-библиотека загружается
+ * <p>Класс является только адаптером публичного контракта TModules. RubPine
+ * собирается из исходников модуля {@code rubpine}, а native-библиотека загружается
  * под именем {@code libtmoduled-hook.so}, которое публикует патчер. Это важно,
  * потому что payload патчера не должен зависеть от имени библиотеки внешнего
  * поставщика.</p>
@@ -30,11 +30,8 @@ import top.canyie.pine.callback.MethodHook;
  */
 public final class PineHookBackend implements HookBackend {
 
-    public static final String NAME = "pine-0.3.0";
+    public static final String NAME = "rubpine-0.1.0";
     public static final String LOADED_LIBRARY = "tmoduled-hook";
-
-    /** Pine 0.3.0 заявляет поддержку до Android 15; Android 16 пока блокируем. */
-    private static final int MAX_SUPPORTED_SDK = 35;
 
     private final Object initializationLock = new Object();
     private volatile boolean initialized;
@@ -175,18 +172,18 @@ public final class PineHookBackend implements HookBackend {
             }
             try {
                 int sdk = Build.VERSION.SDK_INT;
-                if (sdk < Build.VERSION_CODES.KITKAT || sdk > MAX_SUPPORTED_SDK) {
+                if (sdk < Build.VERSION_CODES.KITKAT) {
                     throw new UnsupportedOperationException(
-                    "Pine 0.3.0 verified for API 19..35; current API " + sdk);
+                    "Pine requires API 19 or later; current API " + sdk);
                 }
                 if (!hasSupportedAbi()) {
                     throw new UnsupportedOperationException(
-                    "Pine 0.3.0 payload contains only arm64-v8a and armeabi-v7a");
+                    "RubPine payload contains only arm64-v8a and armeabi-v7a");
                 }
 
-                // PineConfig deliberately has no default sdkLevel; Pine rejects
-                // zero during initialization and selects ART offsets from this
-                // value. Populate it before ensureInitialized().
+                // Do not reject a newer Android release by its version alone or
+                // disguise it as API 35: Pine selects ART layouts using this value.
+                // Availability still requires successful native initialization.
                 PineConfig.sdkLevel = sdk;
                 PineConfig.debug = false;
                 // Debug mode only changes Pine logging/checks. Runtime никогда не
@@ -200,8 +197,8 @@ public final class PineHookBackend implements HookBackend {
                             System.loadLibrary(LOADED_LIBRARY);
                         } catch (UnsatisfiedLinkError renamedLibraryMissing) {
                             // Полезно для demo-host и локальной проверки runtime,
-                            // где AAR может сохранить исходное имя libpine.so.
-                            System.loadLibrary("pine");
+                            // где AAR сохраняет исходное имя librubpine.so.
+                            System.loadLibrary("rubpine");
                         }
                     }
                 };
@@ -209,7 +206,8 @@ public final class PineHookBackend implements HookBackend {
                 initialized = true;
                 return true;
             } catch (Throwable t) {
-                failure = t.getClass().getName() + ": " + String.valueOf(t.getMessage());
+                failure = "Pine initialization failed on API " + Build.VERSION.SDK_INT
+                        + ": " + t.getClass().getName() + ": " + String.valueOf(t.getMessage());
                 return false;
             }
         }

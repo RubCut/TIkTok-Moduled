@@ -57,11 +57,13 @@ jobs:
           need=0
           [ -d "$SDK/platforms/android-35" ] || need=1
           [ -d "$SDK/build-tools/35.0.0" ] || need=1
+          [ -d "$SDK/ndk/28.2.13676358" ] || need=1
+          [ -d "$SDK/cmake/3.22.1" ] || need=1
           if [ "$need" = "1" ]; then
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+            "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools" "ndk;28.2.13676358" "cmake;3.22.1"
           else
-            echo "platforms;android-35 and build-tools;35.0.0 already installed"
+            echo "Android SDK, NDK and CMake versions already installed"
           fi
 
       - name: Assemble debug builds

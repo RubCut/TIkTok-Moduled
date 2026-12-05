@@ -50,6 +50,11 @@ public final class ApkStructureCheck {
      *                  (Android 11+ отклоняет его начиная с targetSdk 30).
      */
     public static Result<Report> check(File apk, int targetSdk) {
+        return check(apk, targetSdk, false);
+    }
+
+    /** Configuration/native splits may legitimately contain neither DEX nor resources. */
+    public static Result<Report> check(File apk, int targetSdk, boolean split) {
         Result<List<ZipRewriter.EntryLayout>> inspected = ZipRewriter.inspect(apk);
         if (!inspected.isOk()) {
             return Result.fail(inspected.errorCode(), inspected.errorMessage());
@@ -100,9 +105,9 @@ public final class ApkStructureCheck {
         if (manifest == null) {
             report.problems.add("APK has no AndroidManifest.xml; the installer cannot parse the package");
         }
-        if (arsc == null) {
+        if (arsc == null && !split) {
             report.problems.add("APK has no resources.arsc");
-        } else {
+        } else if (arsc != null) {
             if (arsc.isStored()) {
                 if (arsc.dataOffset % ARSC_ALIGNMENT != 0) {
                     report.problems.add("resources.arsc is not aligned to " + ARSC_ALIGNMENT
@@ -134,7 +139,7 @@ public final class ApkStructureCheck {
                         + " cannot be installed");
             }
         }
-        if (dexEntries == 0) {
+        if (dexEntries == 0 && !split) {
             report.problems.add("APK has no classes.dex");
         } else {
             report.checks.add("DEX files: " + dexEntries);

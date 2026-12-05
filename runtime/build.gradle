@@ -9,6 +9,7 @@ android {
     defaultConfig {
         minSdk rootProject.ext.minSdkVersion
         consumerProguardFiles 'consumer-rules.pro'
+        testInstrumentationRunner 'dev.moduled.runtime.RubPineInstrumentation'
     }
 
     buildTypes {
@@ -28,6 +29,8 @@ android {
         textReport true
     }
     testOptions {
+        // Match the Android 16 host's policy instead of the library's minSdk (28).
+        targetSdk 36
         unitTests.includeAndroidResources = true
     }
 }
@@ -37,10 +40,8 @@ dependencies {
     api project(':module-api')
     implementation project(':core')
 
-    // Реальный Java/ART backend. Pine поставляется как внешняя AAR-зависимость:
-    // собственный адаптер находится в PineHookBackend, а его native-библиотека
-    // извлекается патчером отдельно для выбранного ABI.
-    implementation 'top.canyie.pine:core:0.3.0'
+    // Source-built RubPine fork; native payloads use 16 KB ELF alignment.
+    implementation project(':rubpine')
 
     testImplementation "junit:junit:$rootProject.ext.junitVersion"
     testImplementation "org.robolectric:robolectric:$rootProject.ext.robolectricVersion"

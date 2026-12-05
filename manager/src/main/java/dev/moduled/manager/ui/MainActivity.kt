@@ -3,8 +3,13 @@ package dev.moduled.manager.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -18,6 +23,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -34,6 +40,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
@@ -47,10 +54,12 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.MediumTopAppBar
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -77,6 +86,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -84,7 +95,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -104,9 +114,19 @@ import dev.moduled.manager.TModulesApplication
 import dev.moduled.manager.R
 import dev.moduled.manager.storage.SettingsStore
 import dev.moduled.ui.ThemeMode
+import dev.moduled.manager.notifications.ManagerNotifications
+import dev.moduled.manager.notifications.UpdateCheckService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /** One host Activity for all manager destinations. */
 class MainActivity : AppCompatActivity() {
+    private val notificationDestination = MutableStateFlow<String?>(null)
+    private var requestingNotifications = false
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        requestingNotifications = false
+        UpdateCheckService.schedule(this, true)
+    }
     companion object {
         /** Kept for the Java diagnostics screen and existing integrations. */
         @JvmField
@@ -114,10 +134,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        applyManagerWindowTheme()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        setContent { ManagerApp() }
+        if (savedInstanceState == null) notificationDestination.value = intent.getStringExtra(ManagerNotifications.EXTRA_DESTINATION)
+        setContent { ManagerApp(notificationDestination) { notificationDestination.value = null } }
+        val preferences = getSharedPreferences("notification-permission", MODE_PRIVATE)
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !preferences.getBoolean("asked", false)) {
+            preferences.edit().putBoolean("asked", true).apply()
+            requestingNotifications = true
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!requestingNotifications) UpdateCheckService.schedule(this, true)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        notificationDestination.value = intent.getStringExtra(ManagerNotifications.EXTRA_DESTINATION)
     }
 }
 
@@ -143,16 +183,16 @@ private data class ManagerDestination(
             "editor" -> 3
             else -> 0
         }
-        TopTab.SETTINGS -> if (route == "settings") 0 else 1
+        TopTab.SETTINGS -> SettingsNavigation.depth(route)
         else -> 0
     }
 
     val isNested: Boolean get() = depth > 0
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ManagerApp() {
+private fun ManagerApp(notificationDestination: StateFlow<String?>, consumeNotification: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as TModulesApplication
     val updater: UpdateViewModel = viewModel()
@@ -177,7 +217,17 @@ private fun ManagerApp() {
             applyChanges.clearMessage(message)
         }
     }
-    LaunchedEffect(app) { updater.attach(app) }
+    LaunchedEffect(app) { updater.attach(app, automaticChecks = false) }
+    LaunchedEffect(updater, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            updater.state.collect { state ->
+                if (state.openUpdater) {
+                    context.startActivity(Intent(context, UpdateActivity::class.java))
+                    updater.acknowledgeAvailable()
+                }
+            }
+        }
+    }
     var themeEpoch by remember { mutableIntStateOf(0) }
     val mode = remember(themeEpoch) {
         ThemeMode.fromStorage(app.settings().getString(SettingsStore.KEY_THEME, ThemeMode.SYSTEM.name))
@@ -186,6 +236,14 @@ private fun ManagerApp() {
     var moduleRoute by rememberSaveable { mutableStateOf("list") }
     var moduleId by rememberSaveable { mutableStateOf("") }
     var settingsRoute by rememberSaveable { mutableStateOf("settings") }
+    val requestedDestination by notificationDestination.collectAsState()
+    LaunchedEffect(requestedDestination) {
+        when (requestedDestination) {
+            "patcher" -> tab = TopTab.PATCHER.name
+            "catalog" -> { tab = TopTab.MODULES.name; moduleRoute = "catalog" }
+        }
+        if (requestedDestination != null) consumeNotification()
+    }
 
     val selectedTab = TopTab.entries.firstOrNull { it.name == tab } ?: TopTab.HOME
     // Inactive tab state must not create spurious transitions or change saved-screen keys.
@@ -214,14 +272,13 @@ private fun ManagerApp() {
                 else -> "list"
             }
         } else if (selectedTab == TopTab.SETTINGS) {
-            settingsRoute = "settings"
+            settingsRoute = SettingsNavigation.parent(settingsRoute)
         }
     }
 
     BackHandler(enabled = destination.isNested, onBack = goBack)
 
     ModuledTheme(mode) {
-        UpdateDialog(updater)
         val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
         SideEffect {
             context.findActivity()?.window?.let { window ->
@@ -250,90 +307,100 @@ private fun ManagerApp() {
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         CompositionLocalProvider(LocalScreenBottomPadding provides bottomClearance) {
                             ManagerScreenTransition(destination) { screen ->
-                                val title = stringResource(screenTitle(screen))
-                                val appBarState = rememberTopAppBarState()
-                                val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(appBarState)
-                                Scaffold(
-                                    modifier = Modifier.fillMaxSize()
-                                        .nestedScroll(scrollBehavior.nestedScrollConnection),
-                                    containerColor = MaterialTheme.colorScheme.surface,
-                                    contentWindowInsets = WindowInsets.safeDrawing.only(
-                                        if (useRail) WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
-                                        else WindowInsetsSides.Horizontal,
-                                    ),
-                                    topBar = {
-                                        if (screen.isNested) {
-                                            TopAppBar(
-                                                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                                navigationIcon = {
-                                                    IconButton(onClick = goBack) {
-                                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back))
-                                                    }
-                                                },
-                                                colors = TopAppBarDefaults.topAppBarColors(
-                                                    containerColor = MaterialTheme.colorScheme.surface,
-                                                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                                ),
-                                                scrollBehavior = scrollBehavior,
-                                            )
-                                        } else {
-                                            MediumTopAppBar(
-                                                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                                colors = TopAppBarDefaults.mediumTopAppBarColors(
-                                                    containerColor = MaterialTheme.colorScheme.surface,
-                                                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                                ),
-                                                scrollBehavior = scrollBehavior,
-                                            )
-                                        }
-                                    },
-                                ) { padding ->
-                                    Box(
-                                        modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
-                                        contentAlignment = Alignment.TopCenter,
-                                    ) {
-                                        Box(Modifier.widthIn(max = ModuledSpacing.contentWidth).fillMaxSize()) {
-                                            when (screen.tab) {
-                                                TopTab.HOME -> HomeScreen(
-                                                    onOpenModules = { goTab(TopTab.MODULES) },
-                                                    onOpenPatcher = { goTab(TopTab.PATCHER) },
+                                ModuledExpressiveTheme {
+                                    val title = stringResource(screenTitle(screen))
+                                    val appBarState = rememberTopAppBarState()
+                                    val scrollBehavior = if (screen.tab == TopTab.SETTINGS && screen.isNested) {
+                                        TopAppBarDefaults.pinnedScrollBehavior(appBarState)
+                                    } else {
+                                        TopAppBarDefaults.exitUntilCollapsedScrollBehavior(appBarState)
+                                    }
+                                    Scaffold(
+                                        modifier = Modifier.fillMaxSize()
+                                            .nestedScroll(scrollBehavior.nestedScrollConnection),
+                                        containerColor = MaterialTheme.colorScheme.surface,
+                                        contentWindowInsets = WindowInsets.safeDrawing.only(
+                                            if (useRail) WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+                                            else WindowInsetsSides.Horizontal,
+                                        ),
+                                        topBar = {
+                                            if (screen.isNested) {
+                                                TopAppBar(
+                                                    title = { ScreenTitle(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                    navigationIcon = {
+                                                        IconButton(onClick = goBack) {
+                                                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back))
+                                                        }
+                                                    },
+                                                    colors = TopAppBarDefaults.topAppBarColors(
+                                                        containerColor = MaterialTheme.colorScheme.surface,
+                                                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                                    ),
+                                                    scrollBehavior = scrollBehavior,
                                                 )
-                                                TopTab.MODULES -> when (screen.route) {
-                                                    "catalog" -> CatalogScreen(
-                                                        onBack = { moduleRoute = "list" },
-                                                        onOpenModule = { moduleId = it; moduleRoute = "detail" },
+                                            } else {
+                                                MediumFlexibleTopAppBar(
+                                                    title = { ScreenTitle(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                    colors = TopAppBarDefaults.topAppBarColors(
+                                                        containerColor = MaterialTheme.colorScheme.surface,
+                                                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                                    ),
+                                                    scrollBehavior = scrollBehavior,
+                                                )
+                                            }
+                                        },
+                                    ) { padding ->
+                                        Box(
+                                            modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+                                            contentAlignment = Alignment.TopCenter,
+                                        ) {
+                                            Box(Modifier.widthIn(max = ModuledSpacing.contentWidth).fillMaxSize()) {
+                                                when (screen.tab) {
+                                                    TopTab.HOME -> HomeScreen(
+                                                        onOpenModules = { goTab(TopTab.MODULES) },
+                                                        onOpenPatcher = { goTab(TopTab.PATCHER) },
+                                                        onOpenCatalog = { moduleRoute = "catalog"; goTab(TopTab.MODULES) },
                                                     )
-                                                    "detail" -> ModuleDetailScreen(
-                                                        moduleId = screen.moduleId,
-                                                        onBack = { moduleRoute = "list" },
-                                                        onEditConfig = { moduleId = it; moduleRoute = "editor" },
-                                                    )
-                                                    "editor" -> ConfigEditorScreen(
-                                                        moduleId = screen.moduleId,
-                                                        onBack = { moduleRoute = "detail" },
-                                                    )
-                                                    else -> ModulesScreen(
-                                                        onOpenCatalog = { moduleRoute = "catalog" },
-                                                        onOpenModule = { moduleId = it; moduleRoute = "detail" },
-                                                        onOpenDiagnostics = {
-                                                            tab = TopTab.SETTINGS.name
-                                                            settingsRoute = "diagnostics"
-                                                        },
-                                                        onApplyChanges = applyChanges::apply,
-                                                        applying = applyState.busy,
-                                                    )
-                                                }
-                                                TopTab.PATCHER -> PatcherScreen()
-                                                TopTab.SETTINGS -> when (screen.route) {
-                                                    "access" -> AccessScreen(onBack = { settingsRoute = "settings" })
-                                                    "diagnostics" -> DiagnosticsScreen(onBack = { settingsRoute = "settings" })
-                                                    else -> SettingsScreen(
-                                                        updateState = updateState,
-                                                        onCheckUpdates = { updater.check() },
-                                                        onOpenAccess = { settingsRoute = "access" },
-                                                        onOpenDiagnostics = { settingsRoute = "diagnostics" },
-                                                        onThemeChanged = { themeEpoch++ },
-                                                    )
+                                                    TopTab.MODULES -> when (screen.route) {
+                                                        "catalog" -> CatalogScreen(
+                                                            onBack = { moduleRoute = "list" },
+                                                            onOpenModule = { moduleId = it; moduleRoute = "detail" },
+                                                        )
+                                                        "detail" -> ModuleDetailScreen(
+                                                            moduleId = screen.moduleId,
+                                                            onBack = { moduleRoute = "list" },
+                                                            onEditConfig = { moduleId = it; moduleRoute = "editor" },
+                                                        )
+                                                        "editor" -> ConfigEditorScreen(
+                                                            moduleId = screen.moduleId,
+                                                            onBack = { moduleRoute = "detail" },
+                                                        )
+                                                        else -> ModulesScreen(
+                                                            onOpenCatalog = { moduleRoute = "catalog" },
+                                                            onOpenModule = { moduleId = it; moduleRoute = "detail" },
+                                                            onOpenDiagnostics = {
+                                                                tab = TopTab.SETTINGS.name
+                                                                settingsRoute = "diagnostics"
+                                                            },
+                                                            onApplyChanges = applyChanges::apply,
+                                                            applying = applyState.busy,
+                                                        )
+                                                    }
+                                                    TopTab.PATCHER -> PatcherScreen()
+                                                    TopTab.SETTINGS -> when (screen.route) {
+                                                        "access" -> AccessScreen(onBack = { settingsRoute = "settings" })
+                                                        SettingsNavigation.DIAGNOSTICS, SettingsNavigation.LOG_DIAGNOSTICS -> DiagnosticsScreen(
+                                                            onBack = { settingsRoute = SettingsNavigation.parent(screen.route) },
+                                                        )
+                                                        else -> SettingsScreen(
+                                                            section = SettingsSection.fromRoute(screen.route),
+                                                            onOpenSection = { settingsRoute = it.route },
+                                                            updateState = updateState,
+                                                            onCheckUpdates = { context.startActivity(Intent(context, UpdateActivity::class.java)) },
+                                                            onOpenDiagnostics = { settingsRoute = SettingsNavigation.LOG_DIAGNOSTICS },
+                                                            onThemeChanged = { themeEpoch++ },
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -349,12 +416,14 @@ private fun ManagerApp() {
                                     ))
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                             ) {
-                                ManagerNavigationBar(
-                                    selectedTab, ::goTab,
-                                    Modifier.widthIn(max = 480.dp).fillMaxWidth().onSizeChanged {
-                                        navigationHeight = with(density) { it.height.toDp() }
-                                    },
-                                )
+                                ModuledExpressiveTheme {
+                                    ManagerNavigationBar(
+                                        selectedTab, ::goTab,
+                                        Modifier.widthIn(max = 480.dp).fillMaxWidth().onSizeChanged {
+                                            navigationHeight = with(density) { it.height.toDp() }
+                                        },
+                                    )
+                                }
                             }
                         }
                         SnackbarHost(
@@ -433,11 +502,13 @@ private fun ManagerNavigationBar(selectedTab: TopTab, onSelected: (TopTab) -> Un
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shadowElevation = 6.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 8.dp,
     ) {
         NavigationBar(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = Color.Transparent,
             tonalElevation = 0.dp,
             windowInsets = WindowInsets(0, 0, 0, 0),
         ) {
@@ -445,8 +516,26 @@ private fun ManagerNavigationBar(selectedTab: TopTab, onSelected: (TopTab) -> Un
                 NavigationBarItem(
                     selected = item == selectedTab,
                     onClick = { onSelected(item) },
-                    icon = { Icon(if (item == selectedTab) item.selectedIcon else item.icon, null) },
-                    label = { Text(stringResource(item.label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                    icon = {
+                        // Keep the 64 dp selection pill with the library's 16 dp side padding.
+                        Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) {
+                            Icon(if (item == selectedTab) item.selectedIcon else item.icon, null)
+                        }
+                    },
+                    label = {
+                        Text(
+                            stringResource(item.label),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                 )
             }
         }
@@ -494,11 +583,7 @@ private fun screenTitle(destination: ManagerDestination): Int = when (destinatio
         "editor" -> R.string.screen_editor
         else -> R.string.screen_modules
     }
-    TopTab.SETTINGS -> when (destination.route) {
-        "access" -> R.string.screen_access
-        "diagnostics" -> R.string.screen_diagnostics
-        else -> R.string.screen_settings
-    }
+    TopTab.SETTINGS -> SettingsNavigation.title(destination.route)
 }
 
 private fun Context.findActivity(): Activity? = when (this) {

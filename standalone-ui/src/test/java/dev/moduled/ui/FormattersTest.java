@@ -72,6 +72,8 @@ public class FormattersTest {
         assertEquals(ThemeMode.SYSTEM, ThemeMode.fromStorage(null));
         assertEquals(ThemeMode.SYSTEM, ThemeMode.fromStorage("nonsense"));
         assertEquals(ThemeMode.DARK, ThemeMode.fromStorage("DARK"));
+        assertEquals(ThemeMode.TIKTOK, ThemeMode.fromStorage("TIKTOK"));
+        assertFalse(ThemeMode.TIKTOK.allowsDynamicColors());
         assertTrue(ThemeMode.DYNAMIC.allowsDynamicColors());
         assertFalse(ThemeMode.SYSTEM.allowsDynamicColors());
     }

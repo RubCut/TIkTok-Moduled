@@ -158,11 +158,10 @@ public final class ModuleStore {
             state.archiveSha256 = actualArchiveHash;
             state.authorKeyFingerprint = request.authorKeyFingerprint;
             state.trustConfirmed = request.trustConfirmed;
-            state.bundled = request.bundled;
             if (previousState == null) {
                 state.installedAtMs = timestamp;
                 // §11: новый сторонний модуль устанавливается выключенным до явного согласия.
-                state.enabled = request.bundled && request.enableAfterInstall;
+                state.enabled = false;
             } else {
                 state.updatedAtMs = timestamp;
                 if (request.enableAfterInstall) {
@@ -240,12 +239,13 @@ public final class ModuleStore {
                 return Result.fail("STAGING_MISMATCH",
                         "Staged manifest does not match the original");
             }
-            byte[] dexBytes = Files.readAllBytes(staging.resolve(DEX_FILE));
-            if (!Hashing.sha256Hex(dexBytes).equals(Hashing.sha256Hex(expectedDex))) {
+            Path dexPath = staging.resolve(DEX_FILE);
+            if (!Hashing.sha256Hex(dexPath, Limits.MAX_DEX_BYTES)
+                    .equals(Hashing.sha256Hex(expectedDex))) {
                 return Result.fail("STAGING_DEX_MISMATCH",
                         "Staged DEX hash does not match the original package");
             }
-            Result<Void> dex = DexValidator.validate(dexBytes);
+            Result<Void> dex = DexValidator.validateFile(dexPath);
             if (!dex.isOk()) {
                 return Result.fail(dex.errorCode(), dex.errorMessage());
             }
@@ -335,7 +335,7 @@ public final class ModuleStore {
         String dexHash = "";
         if (Files.isRegularFile(dexPath)) {
             try {
-                dexHash = Hashing.sha256Hex(Files.readAllBytes(dexPath));
+                dexHash = Hashing.sha256Hex(dexPath, Limits.MAX_DEX_BYTES);
             } catch (IOException e) {
                 return Result.fail("MODULE_UNREADABLE", "Could not read DEX: " + e.getMessage());
             }
@@ -613,7 +613,7 @@ public final class ModuleStore {
 
     private static String hashFile(Path path) {
         try {
-            return Hashing.sha256Hex(Files.readAllBytes(path));
+            return Hashing.sha256Hex(path, Limits.MAX_ARCHIVE_FILE_BYTES);
         } catch (IOException e) {
             return "";
         }

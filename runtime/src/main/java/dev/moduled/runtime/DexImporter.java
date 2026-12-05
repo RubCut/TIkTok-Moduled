@@ -1,14 +1,17 @@
 package dev.moduled.runtime;
 
-import dev.moduled.core.AtomicFile;
 import dev.moduled.core.DexValidator;
 import dev.moduled.core.Hashing;
+import dev.moduled.core.Limits;
+import dev.moduled.core.ModulePaths;
 import dev.moduled.core.Result;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
 /**
  * Импорт DEX в private storage хоста (ТЗ §5.2, §14.2).
@@ -35,10 +38,7 @@ public final class DexImporter {
      * @return файл в private storage или причина отказа
      */
     public Result<File> importDex(String moduleId, String expectedSha256, InputStream input) {
-        Result<Path> targetPath = dev.moduled.core.ModulePaths.dexFile(
-                targetDirectory.toPath().getParent() != null
-                        ? targetDirectory.toPath()
-                        : targetDirectory.toPath(), moduleId);
+        Result<Path> targetPath = ModulePaths.dexFile(targetDirectory.toPath(), moduleId);
         if (!targetPath.isOk()) {
             return Result.fail(targetPath.errorCode(), targetPath.errorMessage());
         }
@@ -52,29 +52,33 @@ public final class DexImporter {
             Files.createDirectories(target.getParent());
             long copied = Files.copy(input, temp,
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            if (copied > dev.moduled.core.Limits.MAX_DEX_BYTES) {
+            if (copied > Limits.MAX_DEX_BYTES) {
                 Files.deleteIfExists(temp);
                 return Result.fail("DEX_TOO_LARGE",
-                        "DEX of " + moduleId + " exceeds " + dev.moduled.core.Limits.MAX_DEX_BYTES);
+                        "DEX of " + moduleId + " exceeds " + Limits.MAX_DEX_BYTES);
             }
-            byte[] data = Files.readAllBytes(temp);
-            String actualHash = Hashing.sha256Hex(data);
+            String actualHash = Hashing.sha256Hex(temp, Limits.MAX_DEX_BYTES);
             if (!actualHash.equalsIgnoreCase(expectedSha256)) {
                 Files.deleteIfExists(temp);
                 return Result.fail("DEX_HASH_MISMATCH",
                         "DEX hash mismatch for " + moduleId + ": expected " + expectedSha256
                                 + ", got " + actualHash);
             }
-            Result<Void> dexCheck = DexValidator.validate(data);
+            Result<Void> dexCheck = DexValidator.validateFile(temp);
             if (!dexCheck.isOk()) {
                 Files.deleteIfExists(temp);
                 return Result.fail(dexCheck.errorCode(), dexCheck.errorMessage());
             }
-            Result<Void> published = AtomicFile.write(target, data);
-            Files.deleteIfExists(temp);
-            if (!published.isOk()) {
-                return Result.fail(published.errorCode(), published.errorMessage());
+            try (FileChannel channel = FileChannel.open(temp, java.nio.file.StandardOpenOption.WRITE)) {
+                channel.force(true);
             }
+            try {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+            syncParent(target.getParent());
             // Read-only до загрузки: требование Android 14+ (ТЗ §14.2 [S3]).
             File targetFile = target.toFile();
             boolean writable = targetFile.setWritable(false, true);
@@ -90,6 +94,14 @@ public final class DexImporter {
                 // очистка временного файла не критична
             }
             return Result.fail("DEX_IMPORT_FAILED", "Cannot import DEX for " + moduleId + ": " + e);
+        }
+    }
+
+    private static void syncParent(Path parent) {
+        try (FileChannel channel = FileChannel.open(parent)) {
+            channel.force(true);
+        } catch (IOException | UnsupportedOperationException ignored) {
+            // Some Android filesystems do not allow opening a directory as a channel.
         }
     }
 }

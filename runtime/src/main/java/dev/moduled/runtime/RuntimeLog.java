@@ -1,11 +1,13 @@
 package dev.moduled.runtime;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -132,6 +134,65 @@ public final class RuntimeLog {
             }
             return entries;
         }
+    }
+
+    /** Reads only the newest records, avoiding a full log parse during bootstrap. */
+    public List<String> readLastEntries(int maxEntries) {
+        List<String> entries = new ArrayList<>();
+        if (maxEntries <= 0) {
+            return entries;
+        }
+        synchronized (lock) {
+            if (!file.isFile()) {
+                return entries;
+            }
+            try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+                long cursor = raf.length();
+                if (cursor > 0) {
+                    raf.seek(cursor - 1);
+                    if (raf.read() == '\n') {
+                        cursor--;
+                    }
+                }
+                byte[] chunk = new byte[8192];
+                ByteArrayOutputStream reversedLine = new ByteArrayOutputStream();
+                while (cursor > 0 && entries.size() < maxEntries) {
+                    long start = Math.max(0, cursor - chunk.length);
+                    int count = (int) (cursor - start);
+                    raf.seek(start);
+                    raf.readFully(chunk, 0, count);
+                    for (int i = count - 1; i >= 0 && entries.size() < maxEntries; i--) {
+                        if (chunk[i] == '\n') {
+                            addReversedLine(entries, reversedLine);
+                        } else {
+                            reversedLine.write(chunk[i]);
+                        }
+                    }
+                    cursor = start;
+                }
+                if (entries.size() < maxEntries) {
+                    addReversedLine(entries, reversedLine);
+                }
+                Collections.reverse(entries);
+            } catch (IOException e) {
+                entries.clear();
+                entries.add("log-read-error|" + e.getMessage());
+            }
+            return entries;
+        }
+    }
+
+    private static void addReversedLine(List<String> entries, ByteArrayOutputStream reversedLine) {
+        if (reversedLine.size() > 0) {
+            byte[] bytes = reversedLine.toByteArray();
+            for (int left = 0, right = bytes.length - 1; left < right; left++, right--) {
+                byte value = bytes[left];
+                bytes[left] = bytes[right];
+                bytes[right] = value;
+            }
+            entries.add(new String(bytes, StandardCharsets.UTF_8));
+        }
+        reversedLine.reset();
     }
 
     public long sizeBytes() {

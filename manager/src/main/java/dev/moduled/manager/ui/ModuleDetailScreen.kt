@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -18,10 +19,11 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import dev.moduled.manager.ui.ExpressiveButton as Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import dev.moduled.manager.ui.ExpressiveLoadingIndicator as CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
@@ -105,16 +107,25 @@ fun ModuleDetailScreen(
                 item {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(ModuledSpacing.card), verticalArrangement = Arrangement.spacedBy(ModuledSpacing.item)) {
-                            Button(onClick = { onEditConfig(record.id()) }, modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Default.Settings, null)
-                                Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = { onEditConfig(record.id()) },
+                                modifier = Modifier.fillMaxWidth(),
+                                prominent = true,
+                            ) {
+                                Icon(Icons.Default.Settings, null, Modifier.size(ExpressiveActionDefaults.prominentIconSize))
+                                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                                 Text(stringResource(R.string.card_open_editor))
                             }
                             Text(stringResource(R.string.card_updates_note), style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = { showRemove = true }, modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error)
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.card_uninstall), color = MaterialTheme.colorScheme.error)
+                            TextButton(
+                                onClick = { showRemove = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = ButtonDefaults.TextButtonWithIconContentPadding,
+                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            ) {
+                                Icon(Icons.Default.Delete, null, Modifier.size(ButtonDefaults.IconSize))
+                                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                                Text(stringResource(R.string.card_uninstall))
                             }
                         }
                     }
@@ -132,7 +143,7 @@ fun ModuleDetailScreen(
             title = { Text(stringResource(R.string.card_remove_title, moduleId)) },
             text = { Text(stringResource(R.string.card_remove_note)) },
             confirmButton = {
-                Button(onClick = { showRemove = false; model.uninstall(true) }) { Text(stringResource(R.string.card_keep_config)) }
+                TextButton(onClick = { showRemove = false; model.uninstall(true) }) { Text(stringResource(R.string.card_keep_config)) }
             },
             dismissButton = {
                 Row {
@@ -162,9 +173,6 @@ private fun DetailHero(record: ModuleRecord) {
                 stringResource(if (record.dexSha256.isNullOrEmpty()) R.string.modules_state_broken else if (record.state.enabled) R.string.modules_state_enabled else R.string.modules_state_disabled),
                 style = MaterialTheme.typography.labelLarge
             )
-            if (record.state.bundled) {
-                Text(stringResource(R.string.card_bundled), style = MaterialTheme.typography.labelMedium)
-            }
             if (!record.manifest.description.isNullOrEmpty()) Text(record.manifest.description)
         }
     }
@@ -184,7 +192,7 @@ private fun DetailInfo(record: ModuleRecord) {
                 else -> stringResource(R.string.card_trust_value, Formatters.shortHash(record.state.authorKeyFingerprint))
             }
             DetailLine(Icons.Default.Security, stringResource(R.string.card_trust_label), trust)
-            DetailLine(Icons.Default.Info, stringResource(R.string.card_size_label), Formatters.sizeWithBytes(record.configBytes))
+            DetailLine(Icons.Default.Info, stringResource(R.string.card_size_label), Formatters.sizeWithBytes(LocalContext.current, record.configBytes))
             DetailLine(Icons.Default.Info, stringResource(R.string.card_source_label), sourceText(record.state))
             HashLine("Archive SHA-256", record.state.archiveSha256)
             HashLine("DEX SHA-256", record.dexSha256)
@@ -212,7 +220,6 @@ private fun HashLine(label: String, hash: String) {
 @Composable
 private fun sourceText(state: ModuleState): String = when (state.origin) {
     ModuleState.Origin.REPOSITORY -> stringResource(R.string.card_source_repository, state.sourceUrl)
-    ModuleState.Origin.BUNDLED -> stringResource(R.string.card_bundled)
     else -> stringResource(R.string.card_source_file)
 }
 

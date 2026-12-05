@@ -3,9 +3,14 @@ package dev.moduled.manager.ui
 import android.content.res.Configuration
 import android.os.Build
 import androidx.annotation.ColorRes
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -13,7 +18,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -24,13 +31,14 @@ import dev.moduled.ui.ThemeMode
 /** Material 3 spacing on a 4 dp grid; controls keep their 48 dp touch targets. */
 internal object ModuledSpacing {
     val screen = 16.dp
-    val card = 20.dp
+    val card = 16.dp
     val section = 16.dp
     val item = 8.dp
     val hero = 24.dp
     val contentWidth = 840.dp
 }
 
+// Keep the baseline M3 type scale, including its weights, tracking and line heights.
 private val ModuledTypography = Typography()
 
 private val ModuledShapes = Shapes(
@@ -41,18 +49,28 @@ private val ModuledShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
-/** The manager's one Material 3 theme, shared by every Compose destination. */
+/** Preserve the compact navigation rail's motion; redesigned destinations use Expressive motion. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private object NavigationMotionScheme : MotionScheme by MotionScheme.standard() {
+    override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = tween(100)
+    override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = tween(100)
+}
+
+/** Shared palette and baseline shell for the adaptive navigation rail. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ModuledTheme(mode: ThemeMode = ThemeMode.SYSTEM, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val systemDark = isSystemInDarkTheme()
     val useDark = when (mode) {
-        ThemeMode.DARK -> true
+        ThemeMode.DARK, ThemeMode.TIKTOK -> true
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM, ThemeMode.DYNAMIC -> systemDark
     }
-    val colors = if (mode == ThemeMode.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    val colors = if (mode == ThemeMode.TIKTOK) {
+        TikTokColors
+    } else if (mode == ThemeMode.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else {
         remember(context, configuration, useDark) {
@@ -106,8 +124,41 @@ fun ModuledTheme(mode: ThemeMode = ThemeMode.SYSTEM, content: @Composable () -> 
     }
     MaterialTheme(
         colorScheme = colors,
+        motionScheme = NavigationMotionScheme,
         typography = ModuledTypography,
         shapes = ModuledShapes,
         content = content,
     )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private val ExpressiveTypography = Typography().let { baseline ->
+    baseline.copy(
+        headlineMedium = baseline.headlineMediumEmphasized,
+        headlineSmall = baseline.headlineSmallEmphasized,
+        titleLarge = baseline.titleLargeEmphasized,
+        titleMedium = baseline.titleMediumEmphasized,
+        labelLarge = baseline.labelLargeEmphasized,
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private val ExpressiveShapes = Shapes().let { baseline ->
+    baseline.copy(medium = baseline.largeIncreased, large = baseline.extraLarge)
+}
+
+internal val LocalExpressiveContent = staticCompositionLocalOf { false }
+
+/** Expressive styling for destination scaffolds, dialogs and floating navigation. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ModuledExpressiveTheme(content: @Composable () -> Unit) {
+    MaterialExpressiveTheme(
+        colorScheme = MaterialTheme.colorScheme,
+        motionScheme = MotionScheme.expressive(),
+        typography = ExpressiveTypography,
+        shapes = ExpressiveShapes,
+    ) {
+        CompositionLocalProvider(LocalExpressiveContent provides true, content = content)
+    }
 }

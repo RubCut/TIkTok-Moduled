@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_language">Language</string>
+    <string name="settings_language_note">The interface follows your device language. Android 13 and later also let you choose a language for this app.</string>
+    <string name="settings_language_choose">Choose app language</string>
+    <string name="settings_language_unavailable">App language settings are unavailable on this device. Change your device language in Android settings.</string>
+    <string name="patcher_stage_analyzing">Analyzing APK…</string>
+    <string name="patcher_stage_preparing">Preparing patch…</string>
+    <string name="patcher_stage_checking">Checking input APK</string>
+    <string name="patcher_stage_packing">Packing APK</string>
+    <string name="patcher_stage_entries">Packing entries: %1$s</string>
+    <string name="patcher_stage_signing">Signing APK</string>
+    <string name="patcher_stage_verifying">Verifying signature and structure</string>
+    <string name="patcher_stage_publishing">Saving verified APK</string>
+    <string name="patcher_stage_done">Done</string>
+    <string name="patcher_stage_waiting_installer">Waiting for the installer…</string>
+    <string name="patcher_stage_opened_installer">APK opened in system installer</string>
+    <string name="patcher_stage_confirm_install">Confirm installation in the system dialog…</string>
+    <string name="catalog_category_interface">Interface</string>
+    <string name="catalog_category_feed">Feed and search</string>
+    <string name="catalog_category_downloads">Downloads</string>
+    <string name="catalog_category_region">Region</string>
+    <string name="catalog_category_publishing">Publishing</string>
+    <string name="catalog_category_other">Other</string>
+    <string name="access_target_packages">Target packages: %1$s</string>
+    <string name="catalog_installing_module">Installing %1$s…</string>
+    <string name="catalog_downloading_module">Downloading %1$s…</string>
+    <string name="catalog_source_error">Source error: %1$s</string>
+</resources>

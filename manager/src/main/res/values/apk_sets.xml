@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="patcher_stage_splits">Signing split APKs</string>
+    <string name="patcher_stage_apkset">Packing APK set</string>
+    <string name="patcher_bundle_members">Bundle: base APK + %1$d splits. All APKs will be installed together.</string>
+</resources>

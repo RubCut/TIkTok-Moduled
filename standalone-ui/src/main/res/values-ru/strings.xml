@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="moduled_app_name">TModules</string>
+    <string name="moduled_action_save">Сохранить</string>
+    <string name="moduled_action_cancel">Отмена</string>
+    <string name="moduled_action_close">Закрыть</string>
+    <string name="moduled_action_copy">Копировать</string>
+    <string name="moduled_action_export">Экспортировать файл</string>
+    <string name="moduled_action_retry">Повторить</string>
+    <string name="moduled_action_continue">Продолжить</string>
+    <string name="moduled_action_discard">Выйти без сохранения</string>
+    <string name="moduled_action_stay">Продолжить редактирование</string>
+    <string name="moduled_state_working">Выполнение…</string>
+    <string name="moduled_state_cannot_cancel">Этот этап нельзя отменить. Дождитесь его завершения.</string>
+    <string name="moduled_warning_trusted_dex">Модуль работает внутри TikTok с разрешениями приложения. Его код не изолирован: он может читать доступные приложению данные, менять его поведение и обращаться к сети.</string>
+    <string name="moduled_warning_no_sandbox">Код внутри TikTok не изолирован</string>
+    <string name="moduled_restart_required">Вступит в силу после перезапуска приложения</string>
+    <string name="moduled_copied_to_clipboard">Скопировано в буфер обмена</string>
+    <string name="moduled_clipboard_unavailable">Буфер обмена недоступен. Экспортируйте в файл.</string>
+    <string name="moduled_time_unknown">неизвестно</string>
+    <string name="moduled_time_now">только что</string>
+    <string name="moduled_time_seconds">%1$d с назад</string>
+    <string name="moduled_time_minutes">%1$d мин назад</string>
+    <string name="moduled_time_hours">%1$d ч назад</string>
+    <string name="moduled_time_days">%1$d дн назад</string>
+    <string name="moduled_size_with_bytes">%1$s (%2$d байт)</string>
+</resources>

@@ -20,7 +20,8 @@ import java.util.zip.ZipFile;
 /**
  * Предварительный анализ входного APK (ТЗ §7.2 PAT-01, PAT-11).
  *
- * <p>Manifest читается целиком, остальные записи проверяются потоково.
+ * <p>Manifest читается целиком, ресурсы проверяются потоково; содержимое
+ * остальных записей проверяется при пересборке.
  * Исходный файл не изменяется (§7.1).</p>
  */
 public final class ApkAnalyzer {
@@ -111,10 +112,18 @@ public final class ApkAnalyzer {
                         return Result.fail(parsed.errorCode(), parsed.errorMessage());
                     }
                 }
-                // Содержимое прочих записей здесь не распаковывается: анализ
-                // должен быть мгновенным даже на 300-МБ APK. Целостность
-                // проверяется при пересборке (ZipRewriter/ZipEntrySupport) и при
-                // подписи — повреждённая запись всё равно не попадёт в результат.
+                if ("resources.arsc".equals(name)) {
+                    // Resource corruption can leave the manifest readable and the
+                    // file size unchanged. Catch it before offering a patch; signing
+                    // the same damaged bytes cannot make Android load the table.
+                    Result<Void> resources = ZipEntrySupport.verify(zip, entry,
+                            ZipEntrySupport.MAX_APK_UNPACKED_BYTES, budget);
+                    if (!resources.isOk()) {
+                        return Result.fail(resources.errorCode(), resources.errorMessage());
+                    }
+                }
+                // Other entries are verified by CRC/size during repacking, including
+                // the raw-copy path. APK signing alone does not validate their data.
             }
         } catch (IOException | RuntimeException e) {
             return Result.fail("APK_NOT_A_ZIP", "Not a valid APK/ZIP file: " + e.getMessage());

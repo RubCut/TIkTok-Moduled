@@ -11,6 +11,13 @@
     <string name="patcher_install_failed">Installation failed: %1$s</string>
     <string name="patcher_install_session_failed">Session installation is unavailable (%1$s), trying the system installer.</string>
     <string name="patcher_install_status_unknown">code %1$d</string>
+    <string name="patcher_save_apk">Save APK</string>
+    <string name="patcher_previous_apk">Previous patched APK</string>
+    <string name="patcher_share_apk">Share APK</string>
+    <string name="patcher_export_saving">Saving APK…</string>
+    <string name="patcher_export_saved">APK saved to the selected folder</string>
+    <string name="patcher_export_failed">Could not save APK: %1$s</string>
+    <string name="patcher_export_unavailable">Could not open APK export. Check that the patched file is still available and try again.</string>
     <string name="patcher_error_verify_structure">The patched APK breaks Android installer rules (for example, a compressed resources.arsc or unaligned native libraries). See the log below.</string>
     <string name="patcher_error_output_corrupt">The published APK was damaged while saving: the file no longer matches the signed one. Check the output folder and free space.</string>
     <string name="patcher_error_sign_failed">Could not sign the APK. See the log below for details.</string>

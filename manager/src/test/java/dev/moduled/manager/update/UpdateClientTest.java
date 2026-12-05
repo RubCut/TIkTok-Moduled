@@ -100,8 +100,8 @@ public class UpdateClientTest {
         boolean fail;
         long requestedLimit;
         @Override public byte[] fetch(String url, long limit, int timeout, int redirects, boolean[] cancel) throws IOException {
-            assertEquals(UpdateClient.RELEASES_URL, url);
             if (fail) throw new IOException("offline");
+            assertEquals(UpdateClient.RELEASES_URL, url);
             return data;
         }
         @Override public long fetchToFile(String url, File file, long limit, int timeout, int redirects, boolean[] cancel) throws IOException {
@@ -127,9 +127,11 @@ public class UpdateClientTest {
         Map<String, Object> release = release(6, false);
         asset(release).put("digest", "sha256:" + UpdateClient.sha256(reference));
         File folder = temp.newFolder();
-        File apk = new UpdateClient(transport).download(select(release), folder, new AtomicBoolean());
+        java.util.List<Long> progress = new java.util.ArrayList<>();
+        File apk = new UpdateClient(transport).download(select(release), folder, new AtomicBoolean(), progress::add);
         assertEquals(3, transport.requestedLimit);
         assertArrayEquals(transport.data, Files.readAllBytes(apk.toPath()));
+        assertEquals(List.of(3L), progress);
     }
 
     @Test public void corruptTruncatedAndInterruptedDownloadsLeaveNoInstallableFile() throws Exception {
@@ -150,5 +152,113 @@ public class UpdateClientTest {
         assertThrows(IOException.class, () -> new UpdateClient(transport).download(
                 select(release(6, false)), folder, new AtomicBoolean(true)));
         assertEquals(0, folder.list().length);
+    }
+
+    @Test public void cancellingFromProgressDeletesCompletedButUnverifiedFile() throws Exception {
+        Transport transport = new Transport();
+        File folder = temp.newFolder();
+        AtomicBoolean cancel = new AtomicBoolean();
+        assertThrows(IOException.class, () -> new UpdateClient(transport).download(
+                select(release(6, false)), folder, cancel, bytes -> cancel.set(true)));
+        assertEquals(0, folder.list().length);
+    }
+
+    private final class PageTransport implements HttpFetcher {
+        String tag = "v1.0.5";
+        String canonical = "/" + UpdateClient.REPOSITORY + "/releases/tag/" + tag;
+        String download = "https://github.com/" + UpdateClient.REPOSITORY
+                + "/releases/download/" + tag + "/tmoduled-manager-11.apk";
+        String digest = "sha256:" + HASH;
+        String assetsOverride;
+        long length = 63_000_123;
+        int heads;
+        boolean cancelOnApi;
+        final java.util.List<String> requests = new java.util.ArrayList<>();
+
+        @Override public byte[] fetch(String url, long limit, int timeout, int redirects, boolean[] cancel) throws IOException {
+            throw new AssertionError("Atomic cancellation overload required");
+        }
+
+        @Override public long fetchToFile(String url, File file, long limit, int timeout, int redirects, boolean[] cancel) {
+            throw new AssertionError("Checking updates must not download an APK");
+        }
+
+        @Override public byte[] fetch(String url, long limit, int timeout, int redirects, AtomicBoolean cancel) throws IOException {
+            requests.add(url);
+            if (url.equals(UpdateClient.RELEASES_URL)) {
+                if (cancelOnApi) cancel.set(true);
+                throw new IOException("HTTP 403 for GitHub API (rate limit)");
+            }
+            String body;
+            if (url.equals(UpdateClient.LATEST_PAGE_URL)) {
+                body = "<meta property='og:url' content='" + canonical + "'>"
+                        + "<div class='markdown-body'>Published notes</div>";
+            } else if (url.equals("https://github.com/" + UpdateClient.REPOSITORY + "/releases/expanded_assets/" + tag)) {
+                body = assetsOverride != null ? assetsOverride : "<ul><li><a href='" + download + "'>tmoduled-manager-11.apk</a>"
+                        + "<clipboard-copy value='" + digest + "'></clipboard-copy><span>60.1 MB</span></li></ul>";
+            } else throw new AssertionError("Unexpected fallback URL: " + url);
+            return body.getBytes(StandardCharsets.UTF_8);
+        }
+
+        @Override public long contentLength(String url, int timeout, int redirects, AtomicBoolean cancel) throws IOException {
+            assertEquals(download, url);
+            heads++;
+            if (length < 0) throw new IOException("HEAD is unavailable");
+            return length;
+        }
+    }
+
+    @Test public void api403FallsBackToOfficialReleaseWithExactHeadSizeAndDigest() throws Exception {
+        PageTransport transport = new PageTransport();
+        UpdateClient.Release release = new UpdateClient(transport).check(10, new AtomicBoolean());
+        assertEquals(11, release.versionCode);
+        assertEquals(transport.length, release.sizeBytes);
+        assertEquals(HASH, release.sha256);
+        assertEquals(transport.download, release.downloadUrl);
+        assertEquals("Published notes", release.notes);
+        assertEquals(3, transport.requests.size());
+        assertEquals(1, transport.heads);
+    }
+
+    @Test public void pageFallbackCanConfirmCurrentVersionWithoutDownloadingOrHeadRequest() throws Exception {
+        PageTransport transport = new PageTransport();
+        assertNull(new UpdateClient(transport).check(11, new AtomicBoolean()));
+        assertEquals(0, transport.heads);
+    }
+
+    @Test public void invalidPageMetadataNeverClaimsAlreadyUpToDate() throws Exception {
+        for (int scenario = 0; scenario < 7; scenario++) {
+            PageTransport transport = new PageTransport();
+            if (scenario == 0) transport.canonical = "https://github.com/attacker/repo/releases/tag/v11";
+            if (scenario == 1) transport.digest = "sha256:bad";
+            if (scenario == 2) transport.download = transport.download.replace(UpdateClient.REPOSITORY, "attacker/repo");
+            if (scenario == 3) transport.assetsOverride = "<p>Markup changed</p>";
+            if (scenario == 4) transport.canonical += "-beta";
+            if (scenario == 5) transport.assetsOverride = "<li><a href='/foo'>tmoduled-manager-11.apk</a></li>";
+            if (scenario == 6) transport.download += "?unexpected=1";
+            IOException failure = assertThrows(IOException.class,
+                    () -> new UpdateClient(transport).check(11, new AtomicBoolean()));
+            assertEquals(1, failure.getSuppressed().length);
+            assertTrue(failure.getSuppressed()[0].getMessage().contains("403"));
+            assertEquals(0, transport.heads);
+        }
+    }
+
+    @Test public void fallbackRequiresExactPlausibleSizeAndPreservesApiFailure() {
+        for (long size : new long[] {-1, 0, UpdateClient.MAX_APK_BYTES + 1}) {
+            PageTransport transport = new PageTransport();
+            transport.length = size;
+            IOException failure = assertThrows(IOException.class,
+                    () -> new UpdateClient(transport).check(10, new AtomicBoolean()));
+            assertEquals(1, failure.getSuppressed().length);
+        }
+    }
+
+    @Test public void cancellationDoesNotStartPageFallback() {
+        PageTransport transport = new PageTransport();
+        transport.cancelOnApi = true;
+        assertThrows(IOException.class, () -> new UpdateClient(transport).check(10, new AtomicBoolean()));
+        assertEquals(List.of(UpdateClient.RELEASES_URL), transport.requests);
+        assertEquals(0, transport.heads);
     }
 }

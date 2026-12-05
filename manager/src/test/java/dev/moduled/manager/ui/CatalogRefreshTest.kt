@@ -26,11 +26,14 @@ class CatalogRefreshTest {
         val calls = AtomicInteger()
         @Volatile var offline = false
         var gate: CountDownLatch? = null
+        var requestedUrl = ""
+        var data = """{"schemaVersion":1,"name":"Test","modules":[{"id":"dev.test.catalog","name":"Fresh module","description":"From network","manifestUrl":"https://example.com/module.json"}]}"""
         override fun fetch(url: String, maxBytes: Long, timeoutMs: Int, maxRedirects: Int, cancel: BooleanArray?): ByteArray {
             calls.incrementAndGet()
+            requestedUrl = url
             gate?.let { check(it.await(5, TimeUnit.SECONDS)) }
             if (offline) throw IOException("offline")
-            return """{"schemaVersion":1,"name":"Test","modules":[{"id":"dev.test.catalog","name":"Fresh module","description":"From network","manifestUrl":"https://example.com/module.json"}]}""".toByteArray()
+            return data.toByteArray()
         }
         override fun fetchToFile(url: String, target: File, maxBytes: Long, timeoutMs: Int, maxRedirects: Int, cancel: BooleanArray?): Long =
             throw AssertionError("Refreshing must not download or install modules")
@@ -107,5 +110,43 @@ class CatalogRefreshTest {
         await { model.state.value.sources.size == 1 && !model.state.value.busy }
         assertEquals(1, transport.calls.get())
         assertEquals("Fresh module", model.state.value.items.single().name)
+    }
+
+    @Test fun richMetadataSurvivesOfflineEntryAndSortPersistsIndependently() {
+        val app = RuntimeEnvironment.getApplication() as TModulesApplication
+        val transport = Transport()
+        transport.data = transport.data.replace("\"description\":\"From network\"", """"description":"From network","summary":"Short summary","type":"Интерфейс","author":{"name":"Ada"},"tags":["badges"],"status":"listed","updatedAt":"2026-12-04T12:00:00Z"""")
+        val model = CatalogViewModel(transport)
+        model.attach(app)
+        await { model.state.value.items.size == 1 && !model.state.value.busy }
+        assertEquals(OfficialRepository.PRESENTATION_URL, transport.requestedUrl)
+        assertEquals("Short summary", model.state.value.items.single().summary)
+        model.setSort(CatalogSort.NAME_DESC)
+        model.setFilters(CatalogFilters(category = "interface", author = "Ada", status = "listed"))
+        model.setQuery("badges")
+        assertEquals(1, model.state.value.items.size)
+        model.clearFilters()
+        assertEquals(CatalogSort.NAME_DESC, model.state.value.sort)
+        transport.offline = true
+        val reopened = CatalogViewModel(transport)
+        reopened.attach(app)
+        await { reopened.state.value.items.size == 1 && !reopened.state.value.busy }
+        assertEquals("Ada", reopened.state.value.items.single().authorName)
+        assertEquals("interface", reopened.state.value.items.single().category)
+        assertEquals(CatalogSort.NAME_DESC, reopened.state.value.sort)
+    }
+
+    @Test fun finishingRefreshCannotRestoreADeletedSource() {
+        val app = RuntimeEnvironment.getApplication() as TModulesApplication
+        val transport = Transport().apply { gate = CountDownLatch(1) }
+        val model = CatalogViewModel(transport)
+        model.attach(app)
+        try {
+            await { transport.calls.get() == 1 }
+            assertTrue(RepositoryStore(app.repositoryRoot()).removeSource(OfficialRepository.CATALOG_URL).isOk)
+        } finally { transport.gate!!.countDown() }
+        await { !model.state.value.busy && model.state.value.sources.isEmpty() }
+        assertTrue(model.state.value.items.isEmpty())
+        assertTrue(RepositoryStore(app.repositoryRoot()).sources().isEmpty())
     }
 }

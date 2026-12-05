@@ -4,6 +4,9 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,15 +28,25 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import dev.moduled.manager.ui.ExpressiveButton as Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import dev.moduled.manager.ui.ExpressiveLinearProgressIndicator as LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -48,11 +61,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -66,7 +82,7 @@ private data class CatalogInstallSelection(
 )
 
 /** Catalog content hosted inside the Modules tab; no nested navigation chrome. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CatalogScreen(
     onBack: () -> Unit,
@@ -82,6 +98,9 @@ fun CatalogScreen(
     var sourceChoice by remember { mutableStateOf<CatalogItemUi?>(null) }
     var selection by remember { mutableStateOf<CatalogInstallSelection?>(null) }
     var newSource by remember { mutableStateOf("") }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
+    var showSort by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf<CatalogItemUi?>(null) }
     val bottomPadding = LocalScreenBottomPadding.current
     val chooseInstall: (CatalogItemUi, CatalogSourceChoice) -> Unit = { item, choice ->
         if (OfficialRepository.isOfficial(choice.source.url)) model.requestInstall(item, choice)
@@ -112,15 +131,65 @@ fun CatalogScreen(
                     }
                 }
             },
-            placeholder = { Text(stringResource(R.string.catalog_search_hint)) },
-            shape = androidx.compose.foundation.shape.CircleShape,
+            placeholder = { Text(stringResource(R.string.catalog_search_metadata)) },
+            shape = MaterialTheme.shapes.extraLarge,
             colors = TextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
             ),
         )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { showFilters = true }) {
+                Icon(Icons.Default.FilterList, null)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.catalog_filters))
+                val count = listOf(state.filters.author, state.filters.status).count { it.isNotEmpty() }
+                if (count > 0) Text(" ($count)")
+            }
+            Spacer(Modifier.weight(1f))
+            Column {
+                TextButton(onClick = { showSort = true }) {
+                    Icon(Icons.Default.Sort, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(catalogSortLabel(state.sort), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                DropdownMenu(expanded = showSort, onDismissRequest = { showSort = false }) {
+                    CatalogSort.entries.forEach { sort ->
+                        DropdownMenuItem(
+                            text = { Text(catalogSortLabel(sort)) },
+                            leadingIcon = if (sort == state.sort) { { Icon(Icons.Default.CheckCircle, null) } } else null,
+                            onClick = { model.setSort(sort); showSort = false },
+                        )
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = state.filters.category.isEmpty(),
+                onClick = { model.setFilters(state.filters.copy(category = "")) },
+                label = { Text(stringResource(R.string.catalog_all_categories)) })
+            state.categories.forEach { facet ->
+                FilterChip(
+                    selected = state.filters.category == facet.key,
+                    onClick = { model.setFilters(state.filters.copy(category = if (state.filters.category == facet.key) "" else facet.key)) },
+                    label = { Text("${catalogCategoryLabel(facet.key)} · ${facet.count}") },
+                )
+            }
+        }
+        if (state.filters.author.isNotEmpty() || state.filters.status.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.filters.author.isNotEmpty()) InputChip(
+                    selected = true, onClick = { model.setFilters(state.filters.copy(author = "")) },
+                    label = { Text(state.filters.author) }, trailingIcon = { Icon(Icons.Default.Close, stringResource(R.string.catalog_remove_filter)) },
+                )
+                if (state.filters.status.isNotEmpty()) InputChip(
+                    selected = true, onClick = { model.setFilters(state.filters.copy(status = "")) },
+                    label = { Text(catalogStatusLabel(state.filters.status)) }, trailingIcon = { Icon(Icons.Default.Close, stringResource(R.string.catalog_remove_filter)) },
+                )
+            }
+        }
         if (state.busy && !state.refreshing) {
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.padding(end = 8.dp).width(18.dp).height(18.dp), strokeWidth = 2.dp)
@@ -133,7 +202,7 @@ fun CatalogScreen(
         state.notice?.let { MessageCard(it, false) }
         state.error?.let { MessageCard(it, true) }
         Text(
-            stringResource(if (state.query.isBlank()) R.string.catalog_total else R.string.catalog_found_count, state.items.size),
+            stringResource(R.string.catalog_result_count, state.items.size, state.totalCount),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp)
@@ -145,11 +214,10 @@ fun CatalogScreen(
         ) {
             LazyColumn(
                 Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(ModuledSpacing.section),
                 contentPadding = PaddingValues(top = ModuledSpacing.section, bottom = ModuledSpacing.section + bottomPadding)
             ) {
                 if (state.items.isEmpty()) item {
-                    CatalogEmpty(state.query.isNotBlank(), onClear = { model.setQuery("") })
+                    CatalogEmpty(state.query.isNotBlank() || state.filters != CatalogFilters(), onClear = model::clearFilters)
                 }
                 items(state.items, key = { it.id }) { item ->
                     CatalogItemCard(
@@ -158,11 +226,77 @@ fun CatalogScreen(
                             if (item.sources.size == 1) chooseInstall(item, item.sources.first())
                             else sourceChoice = item
                         },
-                        onDescriptor = { choice -> openUrl(context, choice.manifestUrl) },
-                        onOpenModule = { onOpenModule(item.id) }
+                        onOpenModule = { onOpenModule(item.id) },
+                        onDetails = { details = item },
+                        enabled = !state.busy,
                     )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
                 if (state.notes.isNotEmpty()) item { CatalogNotes(state.notes) }
+            }
+        }
+    }
+
+    if (showFilters) ModalBottomSheet(
+        onDismissRequest = { showFilters = false },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.catalog_filters), style = MaterialTheme.typography.headlineSmall)
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.catalog_filter_author), style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = state.filters.author.isEmpty(), onClick = { model.setFilters(state.filters.copy(author = "")) }, label = { Text(stringResource(R.string.catalog_filter_any)) })
+                    state.authors.forEach { facet ->
+                        FilterChip(selected = state.filters.author == facet.key,
+                            onClick = { model.setFilters(state.filters.copy(author = if (state.filters.author == facet.key) "" else facet.key)) },
+                            label = { Text("${facet.label} · ${facet.count}") })
+                    }
+                }
+                Text(stringResource(R.string.catalog_filter_status), style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = state.filters.status.isEmpty(), onClick = { model.setFilters(state.filters.copy(status = "")) }, label = { Text(stringResource(R.string.catalog_filter_any)) })
+                    state.statuses.forEach { facet ->
+                        FilterChip(selected = state.filters.status == facet.key,
+                            onClick = { model.setFilters(state.filters.copy(status = if (state.filters.status == facet.key) "" else facet.key)) },
+                            label = { Text("${catalogStatusLabel(facet.key)} · ${facet.count}") })
+                    }
+                }
+            }
+            Text(stringResource(R.string.catalog_result_count, state.items.size, state.totalCount), style = MaterialTheme.typography.bodyMedium)
+            ActionFlow {
+                Button(onClick = { showFilters = false }) { Text(stringResource(R.string.catalog_done)) }
+                TextButton(onClick = model::clearFilters) { Text(stringResource(R.string.catalog_reset_filters)) }
+            }
+        }
+    }
+
+    details?.let { item ->
+        ModalBottomSheet(onDismissRequest = { details = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(item.name, style = MaterialTheme.typography.headlineSmall)
+                Text(item.id, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(listOfNotNull(catalogCategoryLabel(item.category), item.authorName.takeIf { it.isNotBlank() }, item.version.takeIf { it.isNotBlank() }).joinToString(" · "))
+                if (item.summary.isNotBlank() && item.summary != item.description) Text(item.summary)
+                if (item.description.isNotBlank()) Text(item.description)
+                if (item.tags.isNotEmpty()) Text(item.tags.joinToString(" · "), style = MaterialTheme.typography.labelLarge)
+                if (item.testingAndLimitations.isNotBlank()) {
+                    Text(stringResource(R.string.catalog_testing), style = MaterialTheme.typography.titleMedium)
+                    Text(item.testingAndLimitations)
+                }
+                ActionFlow {
+                    Button(enabled = !state.busy, onClick = {
+                        details = null
+                        if (item.sources.size == 1) chooseInstall(item, item.sources.first()) else sourceChoice = item
+                    }) { Text(stringResource(if (item.installed) R.string.catalog_reinstall else R.string.catalog_install)) }
+                    if (item.sourceUrl.isNotBlank()) TextButton(onClick = { openUrl(context, item.sourceUrl) }) { Text(stringResource(R.string.catalog_source_code)) }
+                    item.sources.forEach { source ->
+                        TextButton(onClick = { openUrl(context, source.manifestUrl) }) {
+                            Text(if (item.sources.size == 1) stringResource(R.string.catalog_descriptor) else source.source.name.ifBlank { source.source.url })
+                        }
+                    }
+                }
             }
         }
     }
@@ -196,7 +330,7 @@ fun CatalogScreen(
             },
             dismissButton = { TextButton(onClick = { selection = null }) { Text(stringResource(R.string.action_cancel)) } },
             confirmButton = {
-                Button(onClick = { selection = null; model.requestInstall(selected.item, selected.choice) }) { Text(stringResource(R.string.catalog_install)) }
+                TextButton(onClick = { selection = null; model.requestInstall(selected.item, selected.choice) }) { Text(stringResource(R.string.catalog_install)) }
             }
         )
     }
@@ -209,7 +343,7 @@ fun CatalogScreen(
                     if (prompt.keyChanged) "\n\n" + stringResource(R.string.catalog_key_changed_note) else "")
             },
             dismissButton = { TextButton(onClick = model::dismissPendingInstall) { Text(stringResource(R.string.action_cancel)) } },
-            confirmButton = { Button(onClick = model::confirmPendingInstall) { Text(stringResource(R.string.catalog_reinstall)) } }
+            confirmButton = { TextButton(onClick = model::confirmPendingInstall) { Text(stringResource(R.string.catalog_reinstall)) } }
         )
     }
     if (showSources) {
@@ -229,7 +363,11 @@ fun CatalogScreen(
                                 Text(source.url, style = MaterialTheme.typography.bodySmall)
                                 if (source.lastError.isNotBlank()) Text(source.lastError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                             }
-                            Switch(checked = source.enabled, onCheckedChange = { model.setSourceEnabled(source, it) })
+                            Switch(
+                                checked = source.enabled,
+                                onCheckedChange = { model.setSourceEnabled(source, it) },
+                                modifier = Modifier.semantics { contentDescription = source.name.ifBlank { source.url } },
+                            )
                             IconButton(onClick = { sourceToRemove = source }) { Icon(Icons.Default.Delete, stringResource(R.string.catalog_remove_source)) }
                         }
                     }
@@ -245,7 +383,7 @@ fun CatalogScreen(
             title = { Text(stringResource(R.string.catalog_add_source)) },
             text = { TextField(value = newSource, onValueChange = { newSource = it }, singleLine = true, placeholder = { Text("https://example.org/catalog.json") }) },
             confirmButton = {
-                Button(onClick = { showAddSource = false; showSources = true; model.addSource(newSource); newSource = "" }) { Text(stringResource(R.string.action_add)) }
+                TextButton(onClick = { showAddSource = false; showSources = true; model.addSource(newSource); newSource = "" }) { Text(stringResource(R.string.action_add)) }
             },
             dismissButton = { TextButton(onClick = { showAddSource = false }) { Text(stringResource(R.string.action_cancel)) } }
         )
@@ -255,7 +393,7 @@ fun CatalogScreen(
             onDismissRequest = { sourceToRemove = null },
             title = { Text(stringResource(R.string.catalog_remove_source_title)) },
             text = { Text(stringResource(R.string.catalog_remove_source_note, source.url)) },
-            confirmButton = { Button(onClick = { sourceToRemove = null; model.removeSource(source) }) { Text(stringResource(R.string.action_delete)) } },
+            confirmButton = { TextButton(onClick = { sourceToRemove = null; model.removeSource(source) }) { Text(stringResource(R.string.action_delete)) } },
             dismissButton = { TextButton(onClick = { sourceToRemove = null }) { Text(stringResource(R.string.action_cancel)) } }
         )
     }
@@ -265,21 +403,22 @@ fun CatalogScreen(
 private fun CatalogItemCard(
     item: CatalogItemUi,
     onInstall: () -> Unit,
-    onDescriptor: (CatalogSourceChoice) -> Unit,
-    onOpenModule: () -> Unit
+    onOpenModule: () -> Unit,
+    onDetails: () -> Unit,
+    enabled: Boolean,
 ) {
-    Card(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        color = Color.Transparent,
     ) {
-        Column(Modifier.padding(ModuledSpacing.card), verticalArrangement = Arrangement.spacedBy(ModuledSpacing.item)) {
+        Column(Modifier.padding(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(ModuledSpacing.item)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TonalIcon(if (item.installed) Icons.Default.CheckCircle else Icons.Default.Download, prominent = item.installed)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        if (item.sources.size > 1) stringResource(R.string.catalog_meta_multiple, item.id, item.sources.size) else item.id,
+                        listOf(catalogCategoryLabel(item.category), item.authorName).filter { it.isNotBlank() }.joinToString(" · "),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -287,24 +426,43 @@ private fun CatalogItemCard(
                     )
                 }
             }
-            StatusBadge(
-                text = stringResource(if (item.installed) R.string.catalog_installed else R.string.catalog_not_installed),
-                tone = if (item.installed) StatusTone.POSITIVE else StatusTone.NEUTRAL,
-            )
-            if (item.description.isNotBlank()) Text(
-                item.description,
+            if (item.installed) StatusBadge(text = stringResource(R.string.catalog_installed), tone = StatusTone.POSITIVE)
+            if (item.summary.isNotBlank() || item.description.isNotBlank()) Text(
+                item.summary.ifBlank { item.description },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
+            val date = remember(item.updatedAt) {
+                try { java.time.Instant.parse(item.updatedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString() }
+                catch (_: Exception) { "" }
+            }
+            Text(listOfNotNull(item.version.takeIf { it.isNotBlank() }, date.takeIf { it.isNotBlank() }, catalogStatusLabel(item.status)).joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (item.sources.size > 1) Text(stringResource(R.string.catalog_meta_multiple, item.id, item.sources.size), style = MaterialTheme.typography.bodySmall)
             ActionFlow {
-                Button(onClick = onInstall) { Text(stringResource(if (item.installed) R.string.catalog_reinstall else R.string.catalog_install)) }
-                TextButton(onClick = { onDescriptor(item.sources.first()) }) { Text("Descriptor") }
+                Button(onClick = onInstall, enabled = enabled) { Text(stringResource(if (item.installed) R.string.catalog_reinstall else R.string.catalog_install)) }
+                TextButton(onClick = onDetails) { Text(stringResource(R.string.catalog_details)) }
                 if (item.installed) TextButton(onClick = onOpenModule) { Text(stringResource(R.string.catalog_open_module)) }
             }
         }
     }
+}
+
+@Composable
+private fun catalogSortLabel(sort: CatalogSort): String = stringResource(when (sort) {
+    CatalogSort.UPDATED -> R.string.catalog_sort_updated
+    CatalogSort.NAME_ASC -> R.string.catalog_sort_name
+    CatalogSort.NAME_DESC -> R.string.catalog_sort_name_desc
+})
+
+@Composable
+private fun catalogStatusLabel(status: String): String = when (status) {
+    "listed" -> stringResource(R.string.catalog_status_listed)
+    "archived" -> stringResource(R.string.catalog_status_archived)
+    "unlisted" -> stringResource(R.string.catalog_status_unlisted)
+    else -> status
 }
 
 @Composable
@@ -317,7 +475,7 @@ private fun CatalogEmpty(searching: Boolean, onClear: () -> Unit) {
             Text(stringResource(if (searching) R.string.catalog_empty_search_body else R.string.catalog_empty_body))
             if (searching) {
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = onClear) { Text(stringResource(R.string.catalog_clear_search)) }
+                Button(onClick = onClear) { Text(stringResource(R.string.catalog_reset_filters)) }
             }
         }
     }

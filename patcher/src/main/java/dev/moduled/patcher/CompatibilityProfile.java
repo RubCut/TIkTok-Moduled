@@ -50,6 +50,10 @@ public final class CompatibilityProfile {
 
     /** Причины несоответствия: показываются пользователю до изменений (§5.1). */
     public List<String> mismatchReasons(ApkAnalysis analysis) {
+        return mismatchReasons(analysis, analysis.abis);
+    }
+
+    List<String> mismatchReasons(ApkAnalysis analysis, Set<String> availableAbis) {
         List<String> problems = new ArrayList<>();
         if (!packageId.equals(analysis.packageId)) {
             problems.add("package ID: expected " + packageId + ", found " + analysis.packageId);
@@ -67,10 +71,10 @@ public final class CompatibilityProfile {
             for (Integer abi : supportedAbis) {
                 wanted.add(AbiSupport.name(abi));
             }
-            if (!analysis.abis.contains(abiName)) {
-                problems.add("ABI: profile requires " + abiName + ", APK contains " + analysis.abis);
+            if (!availableAbis.contains(abiName)) {
+                problems.add("ABI: profile requires " + abiName + ", APK contains " + availableAbis);
             }
-            if (!Collections.disjoint(wanted, analysis.abis) && !analysis.abis.contains(abiName)) {
+            if (!Collections.disjoint(wanted, availableAbis) && !availableAbis.contains(abiName)) {
                 problems.add("ABI: selected ABI " + abiName + " is missing from APK ("
                         + wanted + ')');
             }

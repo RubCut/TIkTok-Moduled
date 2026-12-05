@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="moduled_app_name">TModules</string>
+    <string name="moduled_action_save">Зберегти</string>
+    <string name="moduled_action_cancel">Скасувати</string>
+    <string name="moduled_action_close">Закрити</string>
+    <string name="moduled_action_copy">Копіювати</string>
+    <string name="moduled_action_export">Експортувати файл</string>
+    <string name="moduled_action_retry">Повторити</string>
+    <string name="moduled_action_continue">Продовжити</string>
+    <string name="moduled_action_discard">Вийти без збереження</string>
+    <string name="moduled_action_stay">Продовжити редагування</string>
+    <string name="moduled_state_working">Виконання…</string>
+    <string name="moduled_state_cannot_cancel">Цей етап неможливо скасувати. Дочекайтеся його завершення.</string>
+    <string name="moduled_warning_trusted_dex">Модуль працює всередині TikTok із дозволами застосунку. Його код не ізольований: він може читати доступні застосунку дані, змінювати його поведінку та звертатися до мережі.</string>
+    <string name="moduled_warning_no_sandbox">Код усередині TikTok не ізольований</string>
+    <string name="moduled_restart_required">Набуде чинності після перезапуску застосунку</string>
+    <string name="moduled_copied_to_clipboard">Скопійовано в буфер обміну</string>
+    <string name="moduled_clipboard_unavailable">Буфер обміну недоступний. Експортуйте у файл.</string>
+    <string name="moduled_time_unknown">невідомо</string>
+    <string name="moduled_time_now">щойно</string>
+    <string name="moduled_time_seconds">%1$d с тому</string>
+    <string name="moduled_time_minutes">%1$d хв тому</string>
+    <string name="moduled_time_hours">%1$d год тому</string>
+    <string name="moduled_time_days">%1$d дн тому</string>
+    <string name="moduled_size_with_bytes">%1$s (%2$d байт)</string>
+</resources>

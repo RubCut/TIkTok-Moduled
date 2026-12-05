@@ -1,6 +1,8 @@
 *.iml
 .gradle/
+.kotlin/
 /local.properties
+/.gradle_env
 /.idea/
 .DS_Store
 /build/
@@ -12,5 +14,7 @@
 *.aab
 *.keystore
 *.jks
+__pycache__/
+*.py[cod]
 # ТЗ §26: артефакты поставки не хранятся в git
 /tmoduled-out/

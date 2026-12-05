@@ -51,6 +51,8 @@ public final class TModulesApplication extends Application {
                     "manager=" + VERSION));
         }
         super.onCreate();
+        dev.moduled.manager.notifications.ManagerNotifications.createChannels(this);
+        dev.moduled.manager.notifications.UpdateCheckService.schedule(this, false);
     }
 
     public File storageRoot() {

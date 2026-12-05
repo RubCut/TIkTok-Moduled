@@ -6,6 +6,8 @@ public enum ThemeMode {
     SYSTEM,
     LIGHT,
     DARK,
+    /** OLED black with the TikTok pink accent; always dark, without wallpaper colors. */
+    TIKTOK,
     /** Системная тема плюс динамические цвета на Android 12+. */
     DYNAMIC;
 

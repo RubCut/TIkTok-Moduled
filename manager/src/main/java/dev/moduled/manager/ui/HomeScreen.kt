@@ -18,15 +18,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.Button
+import dev.moduled.manager.ui.ExpressiveButton as Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -78,7 +79,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 private const val PROJECT_REPOSITORY_URL = "https://github.com/RubCut/TIkTok-Moduled"
-private const val GITHUB_PAGES_CATALOG_URL = "https://rubcut.github.io/TIkTok-Moduled/"
 private const val SNAPSHOT_STALE_AFTER_MS = 24L * 60L * 60L * 1000L
 private const val NEW_MODULE_WINDOW_MS = 7L * 24L * 60L * 60L * 1000L
 private const val REFRESH_INTERVAL_MS = 30_000L
@@ -88,6 +88,7 @@ private const val REFRESH_INTERVAL_MS = 30_000L
 fun HomeScreen(
     onOpenModules: () -> Unit,
     onOpenPatcher: () -> Unit,
+    onOpenCatalog: () -> Unit,
 ) {
     val context = LocalContext.current
     val application = remember(context) {
@@ -124,7 +125,7 @@ fun HomeScreen(
             SummaryCard(data)
             NewModulesCard(data?.newModules.orEmpty())
             StatusCard(data)
-            LinksCard(context)
+            LinksCard(context, onOpenCatalog)
         }
     }
 }
@@ -166,6 +167,7 @@ private fun TikTokStatusCard(
                 Icon(if (installed) Icons.Default.CheckCircle else Icons.Default.WarningAmber, null)
                 Text(
                     text = stringResource(title),
+                    modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleLarge,
                 )
             }
@@ -177,14 +179,14 @@ private fun TikTokStatusCard(
             Spacer(Modifier.height(20.dp))
             ActionFlow {
                 if (installed) {
-                    Button(onClick = onOpenModules) {
-                        Icon(Icons.Default.Extension, null, Modifier.size(ButtonDefaults.IconSize))
+                    Button(onClick = onOpenModules, prominent = true) {
+                        Icon(Icons.Default.Extension, null, Modifier.size(ExpressiveActionDefaults.prominentIconSize))
                         Spacer(Modifier.size(ButtonDefaults.IconSpacing))
                         Text(stringResource(R.string.main_open_modules))
                     }
                 } else {
-                    Button(onClick = onOpenPatcher) {
-                        Icon(Icons.Default.Build, null, Modifier.size(ButtonDefaults.IconSize))
+                    Button(onClick = onOpenPatcher, prominent = true) {
+                        Icon(Icons.Default.Build, null, Modifier.size(ExpressiveActionDefaults.prominentIconSize))
                         Spacer(Modifier.size(ButtonDefaults.IconSpacing))
                         Text(stringResource(if (status == PatchedTikTokStatus.State.MISSING) {
                             R.string.main_patch_tiktok
@@ -208,11 +210,11 @@ private fun SummaryCard(data: HomeData?) {
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.size(10.dp))
+            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.size(12.dp))
             Text(
                 text = stringResource(R.string.main_metric_enabled),
                 style = MaterialTheme.typography.titleMedium,
@@ -252,7 +254,7 @@ private fun NewModulesCard(entries: List<CatalogIndex.Entry>) {
                         if (index > 0) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(vertical = ModuledSpacing.item),
-                                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.16f),
+                                color = MaterialTheme.colorScheme.outlineVariant,
                             )
                         }
                         Row(
@@ -294,6 +296,7 @@ private fun NewModulesCard(entries: List<CatalogIndex.Entry>) {
 
 @Composable
 private fun StatusCard(data: HomeData?) {
+    val context = LocalContext.current
     val stateAvailable = data?.stateAvailable == true
     val bridgeReady = stateAvailable && data.bridgeAvailable
     val snapshotText = when {
@@ -307,12 +310,12 @@ private fun StatusCard(data: HomeData?) {
             if (data.snapshotAgeMs > SNAPSHOT_STALE_AFTER_MS) {
                 stringResource(
                     R.string.main_snapshot_stale,
-                    Formatters.humanAge(data.snapshotAgeMs),
+                    Formatters.humanAge(context, data.snapshotAgeMs),
                 )
             } else {
                 stringResource(
                     R.string.main_snapshot_age,
-                    Formatters.humanAge(data.snapshotAgeMs),
+                    Formatters.humanAge(context, data.snapshotAgeMs),
                 )
             }
         }
@@ -328,7 +331,7 @@ private fun StatusCard(data: HomeData?) {
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        colors = CardDefaults.cardColors(),
     ) {
         Column(modifier = Modifier.padding(ModuledSpacing.card)) {
             Column(verticalArrangement = Arrangement.spacedBy(ModuledSpacing.item)) {
@@ -372,28 +375,28 @@ private fun StatusCard(data: HomeData?) {
 }
 
 @Composable
-private fun LinksCard(context: Context) {
+private fun LinksCard(context: Context, onOpenCatalog: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
         ),
     ) {
         Column {
             ListItem(
                 headlineContent = { Text(stringResource(R.string.main_project_link)) },
                 leadingContent = { Icon(Icons.Default.Code, null) },
-                trailingContent = { Icon(Icons.Default.OpenInNew, null) },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
                 modifier = Modifier.clickable { openExternal(context, PROJECT_REPOSITORY_URL) },
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             ListItem(
                 headlineContent = { Text(stringResource(R.string.main_catalog_link)) },
                 leadingContent = { Icon(Icons.Default.Public, null) },
-                trailingContent = { Icon(Icons.Default.OpenInNew, null) },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                modifier = Modifier.clickable { openExternal(context, GITHUB_PAGES_CATALOG_URL) },
+                trailingContent = { Icon(Icons.AutoMirrored.Filled.ArrowForward, null) },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+                modifier = Modifier.clickable(onClick = onOpenCatalog),
             )
         }
     }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="patcher_stage_splits">Підписування сплітів APK</string>
+    <string name="patcher_stage_apkset">Пакування набору APK</string>
+    <string name="patcher_bundle_members">Бандл: базовий APK + %1$d сплітів. Усі APK буде встановлено разом.</string>
+</resources>

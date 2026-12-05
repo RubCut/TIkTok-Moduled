@@ -112,4 +112,39 @@ public class RuntimeLogTest {
         String raw = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
         assertTrue(raw.contains("😀"));
     }
+
+    @Test
+    public void readsOnlyTheLastEntriesInOriginalOrderAcrossBufferBoundaries() throws IOException {
+        File file = new File(tmp.newFolder("tail"), "runtime.log");
+        RuntimeLog log = new RuntimeLog(file, "p");
+        for (int i = 0; i < 200; i++) {
+            log.log(RuntimeEvent.MODULE_LOADED, "m", "entry-" + i + "-" + "x".repeat(128));
+        }
+
+        List<String> tail = log.readLastEntries(3);
+
+        assertEquals(3, tail.size());
+        assertTrue(tail.get(0).contains("entry-197-"));
+        assertTrue(tail.get(1).contains("entry-198-"));
+        assertTrue(tail.get(2).contains("entry-199-"));
+    }
+
+    @Test
+    public void readsUtf8EntryWhenMultibyteCharacterCrossesChunkBoundary() throws IOException {
+        File file = new File(tmp.newFolder("utf8-tail"), "runtime.log");
+        String entry = "a".repeat(8190) + "😀" + "b".repeat(8189);
+        Files.write(file.toPath(), (entry + "\n").getBytes(StandardCharsets.UTF_8));
+
+        assertEquals(java.util.Collections.singletonList(entry),
+                new RuntimeLog(file, "p").readLastEntries(1));
+    }
+
+    @Test
+    public void readingNoTailEntriesDoesNotOpenTheLog() throws IOException {
+        File file = new File(tmp.newFolder("empty-tail"), "runtime.log");
+        RuntimeLog log = new RuntimeLog(file, "p");
+        log.log(RuntimeEvent.MODULE_STARTED, "m", "entry");
+
+        assertTrue(log.readLastEntries(0).isEmpty());
+    }
 }

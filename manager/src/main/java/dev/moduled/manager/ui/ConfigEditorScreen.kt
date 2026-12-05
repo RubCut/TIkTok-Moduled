@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.width
@@ -23,13 +24,14 @@ import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import dev.moduled.manager.ui.ExpressiveButton as Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.LocalContentColor
+import dev.moduled.manager.ui.ExpressiveOutlinedButton as OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -198,7 +200,7 @@ fun ConfigEditorScreen(
         if (error != null) MessageCard(error.orEmpty(), true)
         if (loading) {
             Column(Modifier.fillMaxWidth().padding(30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator()
+                ExpressiveLoadingIndicator()
                 Spacer(Modifier.height(10.dp))
                 Text(stringResource(R.string.editor_loading))
             }
@@ -213,28 +215,36 @@ fun ConfigEditorScreen(
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                 placeholder = { Text(stringResource(R.string.editor_placeholder)) },
-                shape = MaterialTheme.shapes.medium,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                ),
             )
             SupportingText(stringResource(R.string.editor_bytes_note))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { importLauncher.launch(arrayOf("text/*", "application/octet-stream")) }, modifier = Modifier.weight(1f), enabled = !saving) {
-                    Icon(Icons.Default.FileOpen, null)
-                    Spacer(Modifier.width(5.dp))
+                OutlinedButton(
+                    onClick = { importLauncher.launch(arrayOf("text/*", "application/octet-stream")) },
+                    modifier = Modifier.weight(1f),
+                    enabled = !saving,
+                ) {
+                    Icon(Icons.Default.FileOpen, null, Modifier.size(ExpressiveActionDefaults.iconSize))
+                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                     Text(stringResource(R.string.editor_import))
                 }
-                OutlinedButton(onClick = { exportLauncher.launch("$moduleId-config.txt") }, modifier = Modifier.weight(1f), enabled = !saving) {
-                    Icon(Icons.Default.Download, null)
-                    Spacer(Modifier.width(5.dp))
+                OutlinedButton(
+                    onClick = { exportLauncher.launch("$moduleId-config.txt") },
+                    modifier = Modifier.weight(1f),
+                    enabled = !saving,
+                ) {
+                    Icon(Icons.Default.Download, null, Modifier.size(ExpressiveActionDefaults.iconSize))
+                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                     Text(stringResource(R.string.editor_export))
                 }
             }
             if (draft.isDirty()) {
-                TextButton(onClick = { showDiscard = true }, modifier = Modifier.fillMaxWidth(), enabled = !saving) {
-                    Text(stringResource(R.string.editor_discard_changes), color = MaterialTheme.colorScheme.error)
+                TextButton(
+                    onClick = { showDiscard = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !saving,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text(stringResource(R.string.editor_discard_changes))
                 }
             }
             OutlinedButton(
@@ -242,18 +252,23 @@ fun ConfigEditorScreen(
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !saving,
             ) {
-                Icon(Icons.Default.RestartAlt, null)
-                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Default.RestartAlt, null, Modifier.size(ExpressiveActionDefaults.iconSize))
+                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                 Text(stringResource(R.string.editor_reset_config))
             }
-            Button(onClick = ::save, modifier = Modifier.fillMaxWidth(), enabled = !saving) {
+            Button(
+                onClick = ::save,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !saving,
+                prominent = true,
+            ) {
                 if (saving) CircularProgressIndicator(
                     Modifier.width(18.dp).height(18.dp),
-                    color = MaterialTheme.colorScheme.onPrimary,
+                    color = LocalContentColor.current,
                     strokeWidth = 2.dp,
                 )
-                else Icon(Icons.Default.Save, null)
-                Spacer(Modifier.width(8.dp))
+                else Icon(Icons.Default.Save, null, Modifier.size(ExpressiveActionDefaults.prominentIconSize))
+                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                 Text(stringResource(R.string.editor_save))
             }
         }
@@ -265,7 +280,7 @@ fun ConfigEditorScreen(
             title = { Text(stringResource(R.string.editor_discard_title)) },
             text = { Text(stringResource(R.string.editor_discard_note)) },
             confirmButton = {
-                Button(onClick = {
+                TextButton(onClick = {
                     showDiscard = false
                     text = draft.baseline()
                     draft.setDraft(text)
@@ -284,7 +299,7 @@ fun ConfigEditorScreen(
             title = { Text(stringResource(R.string.editor_reset_title)) },
             text = { Text(stringResource(R.string.editor_reset_note)) },
             confirmButton = {
-                Button(onClick = {
+                TextButton(onClick = {
                     showReset = false
                     resetConfig()
                 }) { Text(stringResource(R.string.editor_reset)) }

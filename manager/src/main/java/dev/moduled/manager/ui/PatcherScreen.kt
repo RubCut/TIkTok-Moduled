@@ -7,7 +7,6 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,23 +23,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.LinearProgressIndicator
+import dev.moduled.manager.ui.ExpressiveLinearProgressIndicator as LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import dev.moduled.manager.ui.ExpressiveOutlinedButton as OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.Button
+import dev.moduled.manager.ui.ExpressiveButton as Button
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.moduled.patcher.ApkAnalysis
 import dev.moduled.patcher.PatchOutcome
 import dev.moduled.ui.Clipboard
+import dev.moduled.manager.apkmirror.ApkMirrorClient
 
 /**
  * Content-only Material 3 patcher tab. The host owns the toolbar, insets and
@@ -80,10 +80,31 @@ fun PatcherScreen(
     val keystorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         if (it == null) viewModel.cancelSigningImport() else viewModel.importSigningKeystore(it)
     }
+    val apkExport = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(PatchedApkExport.MIME_TYPE)
+    ) { viewModel.saveApk(it) }
+    val bundleExport = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { viewModel.saveApk(it) }
 
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
+                is PatcherEffect.SaveApk -> try {
+                    if (effect.name.endsWith(".apks")) bundleExport.launch(effect.name)
+                    else apkExport.launch(effect.name)
+                } catch (_: android.content.ActivityNotFoundException) {
+                    viewModel.apkExportUnavailable()
+                } catch (_: SecurityException) {
+                    viewModel.apkExportUnavailable()
+                }
+                is PatcherEffect.ShareApk -> try {
+                    startActivity(context, effect.intent)
+                } catch (_: android.content.ActivityNotFoundException) {
+                    viewModel.apkExportUnavailable()
+                } catch (_: SecurityException) {
+                    viewModel.apkExportUnavailable()
+                }
                 is PatcherEffect.Toast -> Toast.makeText(
                     context, effect.message, Toast.LENGTH_LONG
                 ).show()
@@ -124,8 +145,6 @@ fun PatcherScreen(
     PatcherUnknownSourcesDialog(state, viewModel)
     PatcherAllFilesDialog(state, viewModel)
     PatcherInstallErrorDialog(state.installError, viewModel::dismissInstallError, context)
-    PatcherInstallErrorDialog(state.bundledError, viewModel::dismissBundledError, context)
-    PatcherRegionDialog(state.regionAsset != null, viewModel)
 
     Column(
         modifier = modifier
@@ -137,23 +156,34 @@ fun PatcherScreen(
             ),
         verticalArrangement = Arrangement.spacedBy(ModuledSpacing.section)
     ) {
-        if (state.analysis == null && state.error == null && !state.progress.visible) {
-            IntroCard()
-        }
+        ApkSourceCard(state, viewModel, apkPicker)
         if (state.progress.visible) {
             ProgressCard(state.progress)
         }
-        ActionRow(state, viewModel, apkPicker)
-        state.analysis?.let { AnalysisCard(it) }
+        if (state.analysis != null) {
+            Button(enabled = !state.busy && state.payloadReady &&
+                (state.signing == SigningUiState.DEFAULT || state.signing == SigningUiState.EXTERNAL),
+                onClick = viewModel::startPatch, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Build, null)
+                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                Text(stringResource(dev.moduled.manager.R.string.patcher_fab_patch))
+            }
+        }
+        state.analysis?.let {
+            AnalysisCard(it)
+            if (state.splitCount > 0) Text(stringResource(dev.moduled.manager.R.string.patcher_bundle_members, state.splitCount))
+        }
         state.error?.let { ErrorCard(it, state.errorDetailsExpanded, viewModel, apkPicker, state.busy, context) }
-        state.outcome?.let { OutcomeCard(it, viewModel, context) }
+        state.outcome?.let { OutcomeCard(it, viewModel, context, state.busy, state.restoredApk) }
         LogCard(state, viewModel)
         SigningCard(state, viewModel, keystorePicker)
     }
 }
 
 @Composable
-private fun IntroCard() {
+private fun ApkSourceCard(state: PatcherUiState, viewModel: PatcherViewModel,
+                          apkPicker: androidx.activity.result.ActivityResultLauncher<Array<String>>) {
+    val context = LocalContext.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -166,52 +196,56 @@ private fun IntroCard() {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Default.Build, null)
                 Text(
-                    stringResource(dev.moduled.manager.R.string.patcher_intro_eyebrow),
+                     stringResource(dev.moduled.manager.R.string.patcher_source_eyebrow),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
             Text(
-                stringResource(dev.moduled.manager.R.string.patcher_intro_title),
+                stringResource(dev.moduled.manager.R.string.patcher_source_title),
                 style = MaterialTheme.typography.headlineSmall,
             )
-            PatcherStep(1, stringResource(dev.moduled.manager.R.string.patcher_intro_step1))
-            PatcherStep(2, stringResource(dev.moduled.manager.R.string.patcher_intro_step2))
-            PatcherStep(3, stringResource(dev.moduled.manager.R.string.patcher_intro_step3))
             Text(
-                stringResource(dev.moduled.manager.R.string.patcher_original_untouched),
-                style = MaterialTheme.typography.bodySmall,
+                stringResource(dev.moduled.manager.R.string.patcher_source_note),
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
-        }
-    }
-}
-
-@Composable
-private fun PatcherStep(number: Int, text: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-        Surface(
-            shape = androidx.compose.foundation.shape.CircleShape,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(28.dp),
-        ) {
-            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
-                Text(number.toString(), style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(dev.moduled.manager.R.string.patcher_mirror_vpn),
+                style = MaterialTheme.typography.labelLarge)
+            ActionFlow {
+                Button(enabled = !state.busy, onClick = viewModel::downloadLatestApk) {
+                    Icon(Icons.Default.Download, null, Modifier.size(ExpressiveActionDefaults.iconSize))
+                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                    Text(stringResource(dev.moduled.manager.R.string.patcher_mirror_download))
+                }
+                OutlinedButton(enabled = !state.busy, onClick = {
+                    try { apkPicker.launch(arrayOf("*/*")) }
+                    catch (_: android.content.ActivityNotFoundException) { apkPicker.launch(arrayOf("*/*")) }
+                }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer)) {
+                    Text(stringResource(dev.moduled.manager.R.string.patcher_fab_pick))
+                }
+                if (state.downloadingApk) TextButton(onClick = viewModel::cancelApkDownload,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer)) {
+                    Text(stringResource(dev.moduled.manager.R.string.action_cancel))
+                }
+                if (state.error?.technical?.startsWith("MIRROR_DOWNLOAD") == true) {
+                    TextButton(onClick = {
+                        try { startActivity(context, Intent(Intent.ACTION_VIEW, android.net.Uri.parse(ApkMirrorClient.LISTING))) }
+                        catch (_: android.content.ActivityNotFoundException) {
+                            Toast.makeText(context, dev.moduled.manager.R.string.patcher_mirror_no_browser, Toast.LENGTH_LONG).show()
+                        }
+                    }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer)) {
+                        Text(stringResource(dev.moduled.manager.R.string.patcher_mirror_browser))
+                    }
+                }
             }
         }
-        Text(text, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 @Composable
 private fun rememberPatcherViewModel(): PatcherViewModel {
-    val owner = checkNotNull(LocalViewModelStoreOwner.current)
     val application = LocalContext.current.applicationContext as Application
-    return remember(owner, application) {
-        ViewModelProvider(
-            owner,
-        ViewModelProvider.AndroidViewModelFactory.getInstance(application)
-        )[PatcherViewModel::class.java]
-    }
+    return remember(application) { PatcherSession.get(application) }
 }
 
 private fun startActivity(context: Context, intent: Intent) {
@@ -233,8 +267,10 @@ private fun ProgressCard(progress: PatcherProgress) {
                     stringResource(dev.moduled.manager.R.string.patcher_progress_title),
                     style = MaterialTheme.typography.labelLarge
                 )
-                Spacer(Modifier.weight(1f))
-                Text(progress.stage, style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.width(12.dp))
+                Text(progress.stage, modifier = Modifier.weight(1f),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    style = MaterialTheme.typography.labelMedium)
             }
             if (progress.indeterminate) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -281,7 +317,7 @@ private fun AnalysisCard(analysis: ApkAnalysis) {
             )
             InfoRow(
                 stringResource(dev.moduled.manager.R.string.patcher_info_size),
-                dev.moduled.ui.Formatters.sizeWithBytes(analysis.sizeBytes)
+                dev.moduled.ui.Formatters.sizeWithBytes(LocalContext.current, analysis.sizeBytes)
             )
             if (analysis.looksLikeSplit) {
                 Text(
@@ -305,7 +341,6 @@ private fun ErrorCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer,
             contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -313,7 +348,8 @@ private fun ErrorCard(
     ) {
         Column(Modifier.padding(ModuledSpacing.card), verticalArrangement = Arrangement.spacedBy(ModuledSpacing.item)) {
             Text(
-                stringResource(dev.moduled.manager.R.string.patcher_failed),
+                stringResource(if (error.technical.startsWith("MIRROR_DOWNLOAD"))
+                    dev.moduled.manager.R.string.patcher_mirror_stopped else dev.moduled.manager.R.string.patcher_failed),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer
             )
@@ -342,7 +378,7 @@ private fun ErrorCard(
                     }
                     TextButton(enabled = !busy, onClick = {
                         try {
-                            apkPicker.launch(arrayOf("application/vnd.android.package-archive"))
+                            apkPicker.launch(arrayOf("*/*"))
                         } catch (_: android.content.ActivityNotFoundException) {
                             apkPicker.launch(arrayOf("*/*"))
                         }
@@ -356,11 +392,11 @@ private fun ErrorCard(
 }
 
 @Composable
-private fun OutcomeCard(outcome: PatchOutcome, viewModel: PatcherViewModel, context: Context) {
+private fun OutcomeCard(outcome: PatchOutcome, viewModel: PatcherViewModel, context: Context,
+                        busy: Boolean, restored: Boolean) {
     val path = outcome.output?.absolutePath.orEmpty()
     Card(
         modifier = Modifier.fillMaxWidth(),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -368,7 +404,8 @@ private fun OutcomeCard(outcome: PatchOutcome, viewModel: PatcherViewModel, cont
     ) {
         Column(Modifier.padding(ModuledSpacing.card), verticalArrangement = Arrangement.spacedBy(ModuledSpacing.item)) {
             Text(
-                stringResource(dev.moduled.manager.R.string.patcher_ready_to_install),
+                stringResource(if (restored) dev.moduled.manager.R.string.patcher_previous_apk
+                    else dev.moduled.manager.R.string.patcher_ready_to_install),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
@@ -384,8 +421,14 @@ private fun OutcomeCard(outcome: PatchOutcome, viewModel: PatcherViewModel, cont
                 )
             }
             ActionFlow {
-                Button(onClick = viewModel::installApk) {
+                Button(enabled = !busy, onClick = viewModel::installApk) {
                     Text(stringResource(dev.moduled.manager.R.string.patcher_install))
+                }
+                OutlinedButton(enabled = !busy, onClick = viewModel::requestApkExport) {
+                    Text(stringResource(dev.moduled.manager.R.string.patcher_save_apk))
+                }
+                OutlinedButton(enabled = !busy, onClick = viewModel::shareApk) {
+                    Text(stringResource(dev.moduled.manager.R.string.patcher_share_apk))
                 }
                 TextButton(onClick = {
                     Clipboard.copyText(context, "patcher-output", path)
@@ -469,42 +512,6 @@ private fun SigningCard(
             }
             Text(stringResource(dev.moduled.manager.R.string.patcher_output_note),
                 style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-@Composable
-private fun ActionRow(
-    state: PatcherUiState,
-    viewModel: PatcherViewModel,
-    apkPicker: androidx.activity.result.ActivityResultLauncher<Array<String>>
-) {
-    ActionFlow {
-        Button(
-            enabled = !state.busy,
-            onClick = {
-                if (!state.busy) {
-                    try {
-                        apkPicker.launch(arrayOf("application/vnd.android.package-archive"))
-                    } catch (_: android.content.ActivityNotFoundException) {
-                        apkPicker.launch(arrayOf("*/*"))
-                    }
-                }
-            },
-        ) {
-            Icon(painterResource(dev.moduled.manager.R.drawable.ic_add), null)
-            Spacer(Modifier.width(6.dp))
-            Text(stringResource(dev.moduled.manager.R.string.patcher_fab_pick))
-        }
-        if (state.analysis != null) {
-            FilledTonalButton(
-                enabled = !state.busy,
-                onClick = { if (!state.busy) viewModel.startPatch() },
-            ) {
-                Icon(painterResource(dev.moduled.manager.R.drawable.ic_check), null)
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(dev.moduled.manager.R.string.patcher_fab_patch))
-            }
         }
     }
 }
@@ -634,34 +641,6 @@ private fun PatcherInstallErrorDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(dev.moduled.manager.R.string.action_ok))
-            }
-        }
-    )
-}
-
-@Composable
-private fun PatcherRegionDialog(visible: Boolean, viewModel: PatcherViewModel) {
-    if (!visible) return
-    AlertDialog(
-        onDismissRequest = viewModel::dismissRegionModule,
-        title = { Text(stringResource(dev.moduled.manager.R.string.modules_install_bundled)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(dev.moduled.manager.R.string.modules_bundled_offer_region))
-                Text(
-                    stringResource(dev.moduled.manager.R.string.patcher_region_effects),
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = viewModel::dismissRegionModule) {
-                Text(stringResource(dev.moduled.manager.R.string.action_cancel))
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = viewModel::acceptRegionModule) {
-                Text(stringResource(dev.moduled.manager.R.string.catalog_install))
             }
         }
     )

@@ -142,7 +142,7 @@ public final class RuntimeBootstrap {
             moduleStates.addAll(loader.loadAll(data.modules));
         } else if (safeMode) {
             log.log(RuntimeEvent.SAFE_MODE_ACTIVE, null,
-                    "Modules not loaded: safe mode blocks user and bundled packages");
+                    "Modules not loaded: safe mode blocks all module packages");
         }
 
         long elapsed = System.currentTimeMillis() - startedAt;
@@ -178,8 +178,7 @@ public final class RuntimeBootstrap {
         boolean stale = data != null && data.stale;
         String origin = data != null ? data.origin : "none";
         HookBackend backend = options.hookBackend;
-        List<String> tail = log.readEntries();
-        int from = Math.max(0, tail.size() - 40);
+        List<String> tail = log.readLastEntries(40);
         return RuntimeDiagnostics.builder()
                 .processName(options.processName)
                 .sessionId(log.sessionId())
@@ -198,7 +197,7 @@ public final class RuntimeBootstrap {
                 .adapterSupported(options.hostInfo.adapterSupported())
                 .bootstrapElapsedMs(elapsedMs)
                 .moduleStates(new ArrayList<>(moduleStates))
-                .logTail(new ArrayList<>(tail.subList(from, tail.size())))
+                .logTail(new ArrayList<>(tail))
                 .crashCoverage(ApplicationExitInfoCollector.coverageDescription())
                 .build();
     }

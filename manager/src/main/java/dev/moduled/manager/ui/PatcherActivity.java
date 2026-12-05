@@ -328,19 +328,7 @@ public final class PatcherActivity extends BaseScreenActivity {
     }
 
     private void showIntroCard() {
-        MaterialCardView card = Widgets.card(this);
-        LinearLayout content = Widgets.content(card);
-        content.addView(Widgets.eyebrow(this, getString(R.string.patcher_intro_eyebrow)));
-        content.addView(Widgets.title(this, getString(R.string.patcher_intro_title)),
-                Widgets.matchWidth(this, 8));
-        addStep(content, R.drawable.ic_add, R.string.patcher_intro_step1);
-        addStep(content, R.drawable.ic_check, R.string.patcher_intro_step2);
-        addStep(content, R.drawable.ic_download, R.string.patcher_intro_step3);
-        TextView note = Widgets.body(this, getString(R.string.patcher_original_untouched));
-        LinearLayout.LayoutParams noteParams = Widgets.matchWidth(this, 0);
-        noteParams.topMargin = dp(10);
-        content.addView(note, noteParams);
-        setStatusCard(card);
+        statusHost.removeAllViews();
     }
 
     private void addStep(LinearLayout parent, int iconRes, int textRes) {
@@ -973,7 +961,6 @@ public final class PatcherActivity extends BaseScreenActivity {
                 }
                 showSuccessCard(outcome);
                 snack(getString(R.string.patcher_ready_to_install));
-                offerBundledRegionModule();
             });
         });
     }
@@ -1511,43 +1498,4 @@ public final class PatcherActivity extends BaseScreenActivity {
         }
     }
 
-    /**
-     * §16.1: после успешного патча предлагается комплектный модуль региона.
-     * Установка выполняется обычным порядком — модуль ставится выключенным.
-     */
-    private void offerBundledRegionModule() {
-        List<String> bundled = dev.moduled.manager.BundledModules.list(this);
-        String region = null;
-        for (String asset : bundled) {
-            if (asset.contains("region")) {
-                region = asset;
-                break;
-            }
-        }
-        if (region == null) {
-            return;
-        }
-        final String assetName = region;
-        Dialogs.confirmWithConsequences(this,
-                getString(R.string.modules_install_bundled),
-                getString(R.string.modules_bundled_offer_region),
-                "the region module overrides regional settings only inside "
-                        + "the app and does not change IP, SIM, GPS or account region (§16.4)",
-                getString(R.string.catalog_install),
-                () -> AppExecutors.get().background(() -> {
-                    Result<dev.moduled.manager.storage.InstallOutcome> installed =
-                            dev.moduled.manager.BundledModules.install(this, app(), assetName);
-                    AppExecutors.get().main(() -> {
-                        if (!isScreenActive()) {
-                            return;
-                        }
-                        if (!installed.isOk()) {
-                            Dialogs.showError(this, getString(R.string.state_error),
-                                    installed.errorCode() + ": " + installed.errorMessage());
-                        } else {
-                            snack(getString(R.string.modules_install_bundled));
-                        }
-                    });
-                }));
-    }
 }

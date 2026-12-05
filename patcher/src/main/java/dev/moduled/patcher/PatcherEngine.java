@@ -85,15 +85,24 @@ public final class PatcherEngine {
                                   String installedSignatureFingerprint,
                                   String newSignatureFingerprint,
                                   String requestedPackageId) {
+        return plan(apk, profile, selectedAbis, installedSignatureFingerprint,
+                newSignatureFingerprint, requestedPackageId, null);
+    }
+
+    /** ApkSet supplies the ABIs of all validated members, including native-only splits. */
+    Result<PatchPlan> plan(File apk, CompatibilityProfile profile, List<Integer> selectedAbis,
+                           String installedSignatureFingerprint, String newSignatureFingerprint,
+                           String requestedPackageId, java.util.Set<String> setAbis) {
         Result<ApkAnalysis> analyzed = ApkAnalyzer.analyze(apk);
         if (!analyzed.isOk()) {
             return Result.fail(analyzed.errorCode(), analyzed.errorMessage());
         }
         ApkAnalysis analysis = analyzed.value();
         PatchPlan.Builder plan = PatchPlan.builder(analysis, profile);
+        java.util.Set<String> availableAbis = setAbis == null ? analysis.abis : setAbis;
 
         if (profile != null) {
-            List<String> mismatches = profile.mismatchReasons(analysis);
+            List<String> mismatches = profile.mismatchReasons(analysis, availableAbis);
             for (String mismatch : mismatches) {
             plan.block("Profile " + profile.id + " does not match: " + mismatch);
             }
@@ -140,15 +149,15 @@ public final class PatcherEngine {
         }
 
         // ABI: оставляем только выбранные и реально присутствующие (PAT-05).
-        List<String> keep = AbiSupport.resolve(selectedAbis, analysis.abis);
+        List<String> keep = AbiSupport.resolve(selectedAbis, availableAbis);
         if (selectedAbis != null && !selectedAbis.isEmpty() && keep.isEmpty()) {
-            if (analysis.abis.isEmpty()) {
+            if (availableAbis.isEmpty()) {
                 // Хост без native-библиотек: используем выбранные ABI, для которых
                 // есть hook backend в payload, иначе патч соберётся без хуков.
                 keep = new ArrayList<>();
                 for (Integer index : selectedAbis) {
                     String abi = AbiSupport.name(index);
-                    if (abi != null && payload.nativeLibraries.containsKey(abi)) {
+                    if (abi != null) {
                         keep.add(abi);
                     }
                 }
@@ -156,16 +165,15 @@ public final class PatcherEngine {
                     plan.block("Selected ABIs are missing from input APK: " + selectedAbis
                             + ", found " + analysis.abis);
                 } else {
-                    plan.warn("Input APK has no native libraries; hook backend "
-                            + "added for selected ABIs: " + keep);
+                    plan.warn("Input APK has no native libraries; selected runtime ABIs: " + keep);
                 }
             } else {
                 plan.block("Selected ABIs are missing from input APK: " + selectedAbis
-                        + ", found " + analysis.abis);
+                        + ", found " + availableAbis);
             }
         }
         if (keep.isEmpty()) {
-            keep = new ArrayList<>(analysis.abis);
+            keep = new ArrayList<>(availableAbis);
             if (keep.isEmpty()) {
                 // Чисто Java APK: включаем все ABI, которые есть в payload, чтобы
                 // hook backend был доступен на устройстве.
@@ -409,6 +417,10 @@ public final class PatcherEngine {
             }
             long signedSize = signed.length();
             int signedEntries = entryNamesOf(signed).size();
+            String signedHash;
+            try (FileInputStream signedInput = new FileInputStream(signed)) {
+                signedHash = Hashing.sha256Hex(signedInput, Limits.MAX_APK_FILE_BYTES);
+            }
 
             report(progress, 96, "Publishing result");
             File published = new File(outputDirectory, outputName);
@@ -435,6 +447,13 @@ public final class PatcherEngine {
             String publishedHash;
             try (FileInputStream publishedInput = new FileInputStream(published)) {
                 publishedHash = Hashing.sha256Hex(publishedInput, Long.MAX_VALUE);
+            }
+            if (!signedHash.equals(publishedHash)) {
+                // Equal length and entry count can still hide truncated/zeroed ranges.
+                // Never report a different file as the verified patch result.
+                published.delete();
+                return Result.fail("PATCH_OUTPUT_CORRUPT",
+                        "Published APK differs from the verified file (SHA-256 mismatch)");
             }
             outcome.output(published)
                     .sizeBytes(published.length())
@@ -481,9 +500,9 @@ public final class PatcherEngine {
     }
 
     /**
-     * Пересборка APK. Нетронутые записи копируются без распаковки и повторного
-     * сжатия (см. {@link ZipRewriter}) — именно это определяет скорость патча:
-     * распаковка/сжатие применяются только к manifest и добавленным записям.
+     * Пересборка APK. Нетронутые записи сохраняют исходные сжатые байты
+     * (см. {@link ZipRewriter}); перед копированием их содержимое потоково
+     * проверяется по размеру и CRC. Повторное сжатие для них не требуется.
      */
     private Result<Void> repack(File apk, File target, final byte[] manifestBytes,
                                 final PatchPlan plan, byte[] adapterJson,
@@ -653,7 +672,7 @@ public final class PatcherEngine {
      * телефоне против ~1 с у v2/v3). Заодно исчезает устаревший
      * {@code META-INF/MANIFEST.MF} исходного APK со ссылками на удалённые записи.</p>
      */
-    private Result<Void> sign(File input, File output, SigningKeys.Loaded key, boolean v1) {
+    static Result<Void> sign(File input, File output, SigningKeys.Loaded key, boolean v1) {
         try {
             ApkSigner.SignerConfig signerConfig = new ApkSigner.SignerConfig.Builder(
                     key.alias, key.privateKey,

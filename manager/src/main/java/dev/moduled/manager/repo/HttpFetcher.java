@@ -9,6 +9,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public interface HttpFetcher {
 
+    /** Exact size from an HTTPS HEAD response; unknown sizes are never guessed from HTML. */
+    default long contentLength(String url, int timeoutMs, int maxRedirects,
+                               AtomicBoolean cancel) throws IOException {
+        throw new IOException("The transport cannot determine the update APK size");
+    }
+
+    /** Called on the download thread with the actual streamed byte count. */
+    interface ProgressListener {
+        void onProgress(long bytesRead);
+    }
+
     /**
      * Скачивает ресурс целиком в память с ограничением размера.
      *
@@ -64,6 +75,14 @@ public interface HttpFetcher {
             target.delete();
             throw new IOException("Download cancelled");
         }
+        return written;
+    }
+
+    default long fetchToFile(String url, java.io.File target, long maxBytes, int timeoutMs,
+                             int maxRedirects, AtomicBoolean cancel,
+                             ProgressListener progress) throws IOException {
+        long written = fetchToFile(url, target, maxBytes, timeoutMs, maxRedirects, cancel);
+        if (progress != null) progress.onProgress(written);
         return written;
     }
 }

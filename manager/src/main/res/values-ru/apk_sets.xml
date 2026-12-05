@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="patcher_stage_splits">Подписание сплитов APK</string>
+    <string name="patcher_stage_apkset">Упаковка набора APK</string>
+    <string name="patcher_bundle_members">Бандл: базовый APK + %1$d сплитов. Все APK будут установлены вместе.</string>
+</resources>

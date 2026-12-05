@@ -15,12 +15,18 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
 
 /** GitHub's asset digest and numeric APK filename are the release contract. */
 public final class UpdateClient {
     public static final String REPOSITORY = "RubCut/TIkTok-Moduled";
     public static final String RELEASES_URL = "https://api.github.com/repos/" + REPOSITORY
             + "/releases?per_page=100";
+    public static final String LATEST_PAGE_URL = "https://github.com/" + REPOSITORY + "/releases/latest";
+    private static final String TAG_PREFIX = "https://github.com/" + REPOSITORY + "/releases/tag/";
+    private static final String ASSETS_PREFIX = "https://github.com/" + REPOSITORY + "/releases/expanded_assets/";
     public static final long MAX_APK_BYTES = 256L * 1024 * 1024;
     private static final String DOWNLOAD_PREFIX = "https://github.com/" + REPOSITORY + "/releases/download/";
     private static final Pattern APK_NAME = Pattern.compile("tmoduled-manager-([1-9][0-9]{0,9})\\.apk");
@@ -31,9 +37,72 @@ public final class UpdateClient {
     }
 
     public Release check(long installedVersion, AtomicBoolean cancel) throws IOException {
-        byte[] bytes = fetcher.fetch(RELEASES_URL, 4L * 1024 * 1024, 15_000, 5, cancel);
+        try {
+            byte[] bytes = fetcher.fetch(RELEASES_URL, 4L * 1024 * 1024, 15_000, 5, cancel);
+            if (cancel.get()) throw new IOException("Update check cancelled");
+            return select(new String(bytes, StandardCharsets.UTF_8), installedVersion);
+        } catch (IOException apiFailure) {
+            if (cancel.get()) throw apiFailure;
+            try {
+                return checkPublishedPage(installedVersion, cancel);
+            } catch (IOException pageFailure) {
+                pageFailure.addSuppressed(apiFailure);
+                throw pageFailure;
+            }
+        }
+    }
+
+    /** Public latest excludes drafts/prereleases and has no dependency on the REST quota. */
+    private Release checkPublishedPage(long installedVersion, AtomicBoolean cancel) throws IOException {
+        Document page = Jsoup.parse(fetchText(LATEST_PAGE_URL, cancel), LATEST_PAGE_URL);
+        Element canonical = page.selectFirst("meta[property=og:url]");
+        String url = canonical == null ? "" : canonical.absUrl("content");
+        if (!url.startsWith(TAG_PREFIX)) throw new IOException("Invalid published release page");
+        String tag = url.substring(TAG_PREFIX.length());
+        if (!tag.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
+                || Pattern.compile("(?i)alpha|beta|preview|rc|nightly|canary").matcher(tag).find()) {
+            throw new IOException("Invalid stable release tag");
+        }
+        Document assets = Jsoup.parse(fetchText(ASSETS_PREFIX + tag, cancel), ASSETS_PREFIX + tag);
+        Release newest = null;
+        boolean foundManager = false;
+        for (Element row : assets.select("li")) {
+            Element link = row.selectFirst("a[href]");
+            Element digest = row.selectFirst("clipboard-copy[value^=sha256:]");
+            if (link == null) continue;
+            Matcher name = APK_NAME.matcher(link.text().trim());
+            if (!name.matches()) continue;
+            String download = link.absUrl("href");
+            String hash = digest == null ? "" : digest.attr("value");
+            long version = Long.parseLong(name.group(1));
+            if (version > Integer.MAX_VALUE || !validDownloadUrl(download)
+                    || !download.equals(DOWNLOAD_PREFIX + tag + "/" + link.text().trim())
+                    || !hash.matches("sha256:[a-fA-F0-9]{64}")) {
+                throw new IOException("Published manager APK metadata is invalid or incomplete");
+            }
+            foundManager = true;
+            if (version <= installedVersion
+                    || (newest != null && version <= newest.versionCode)) continue;
+            long size = fetcher.contentLength(download, 15_000, 5, cancel);
+            if (size <= 0 || size > MAX_APK_BYTES) throw new IOException("Invalid update APK size");
+            Element body = page.selectFirst(".markdown-body");
+            String notes = body == null ? "" : body.wholeText();
+            newest = new Release(version, tag, notes.substring(0, Math.min(4000, notes.length())),
+                    download, hash.substring(7).toLowerCase(java.util.Locale.ROOT), size);
+        }
         if (cancel.get()) throw new IOException("Update check cancelled");
-        return select(new String(bytes, StandardCharsets.UTF_8), installedVersion);
+        // A changed GitHub markup must never be mistaken for 'already up to date'.
+        if (!foundManager) {
+            throw new IOException("Published manager APK metadata is unavailable");
+        }
+        return newest;
+    }
+
+    private String fetchText(String url, AtomicBoolean cancel) throws IOException {
+        if (cancel.get()) throw new IOException("Update check cancelled");
+        byte[] bytes = fetcher.fetch(url, 4L * 1024 * 1024, 15_000, 5, cancel);
+        if (cancel.get()) throw new IOException("Update check cancelled");
+        return new String(bytes, StandardCharsets.UTF_8);
     }
 
     /** Stable published releases only; test/prerelease builds are never offered. */
@@ -93,11 +162,17 @@ public final class UpdateClient {
     }
 
     public File download(Release release, File directory, AtomicBoolean cancel) throws IOException {
+        return download(release, directory, cancel, null);
+    }
+
+    public File download(Release release, File directory, AtomicBoolean cancel,
+                         HttpFetcher.ProgressListener progress) throws IOException {
         if (!validDownloadUrl(release.downloadUrl)) throw new IOException("Invalid update URL");
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Update directory unavailable");
         File target = File.createTempFile("manager-", ".apk", directory);
         try {
-            long written = fetcher.fetchToFile(release.downloadUrl, target, release.sizeBytes, 30_000, 5, cancel);
+            long written = fetcher.fetchToFile(release.downloadUrl, target, release.sizeBytes,
+                    30_000, 5, cancel, progress);
             if (cancel.get()) throw new IOException("Update download cancelled");
             if (written != release.sizeBytes || target.length() != release.sizeBytes
                     || !sha256(target).equals(release.sha256)) {

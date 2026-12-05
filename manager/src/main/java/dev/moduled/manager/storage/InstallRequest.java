@@ -20,7 +20,6 @@ public final class InstallRequest {
     public final boolean confirmReplace;
     public final boolean confirmNewKey;
     public final boolean enableAfterInstall;
-    public final boolean bundled;
 
     private InstallRequest(Builder builder) {
         this.archive = builder.archive;
@@ -32,7 +31,6 @@ public final class InstallRequest {
         this.confirmReplace = builder.confirmReplace;
         this.confirmNewKey = builder.confirmNewKey;
         this.enableAfterInstall = builder.enableAfterInstall;
-        this.bundled = builder.bundled;
     }
 
     public static Builder fromFile(File archive) {
@@ -41,10 +39,6 @@ public final class InstallRequest {
 
     public static Builder fromRepository(File archive, String sourceUrl) {
         return new Builder(archive, ModuleState.Origin.REPOSITORY).sourceUrl(sourceUrl);
-    }
-
-    public static Builder bundled(File archive) {
-        return new Builder(archive, ModuleState.Origin.BUNDLED).bundled(true);
     }
 
     public static final class Builder {
@@ -57,7 +51,6 @@ public final class InstallRequest {
         private boolean confirmReplace;
         private boolean confirmNewKey;
         private boolean enableAfterInstall;
-        private boolean bundled;
 
         private Builder(File archive, ModuleState.Origin origin) {
             if (archive == null) {
@@ -77,7 +70,6 @@ public final class InstallRequest {
         public Builder confirmReplace(boolean value) { this.confirmReplace = value; return this; }
         public Builder confirmNewKey(boolean value) { this.confirmNewKey = value; return this; }
         public Builder enableAfterInstall(boolean value) { this.enableAfterInstall = value; return this; }
-        public Builder bundled(boolean value) { this.bundled = value; return this; }
 
         public InstallRequest build() {
             return new InstallRequest(this);

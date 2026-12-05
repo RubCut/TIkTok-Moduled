@@ -197,6 +197,9 @@ public final class ZipRewriter {
             int total = fileOrder.size();
             int processed = 0;
             try (ZipFile zip = new ZipFile(source)) {
+                byte[] copyBuffer = new byte[BUFFER_SIZE];
+                ZipEntrySupport.ExpansionBudget budget = new ZipEntrySupport.ExpansionBudget(
+                        ZipEntrySupport.MAX_APK_UNPACKED_BYTES);
                 for (Record record : fileOrder) {
                     processed++;
                     String name = record.name();
@@ -212,9 +215,16 @@ public final class ZipRewriter {
                     if (replacement != null) {
                         entry = writeBytes(out, record, replacement);
                     } else if (record.isCopyable()) {
-                        entry = writeRaw(out, input, record);
+                        // Header consistency does not prove payload integrity. Verify
+                        // the decoded size/CRC before retaining the compressed bytes.
+                        Result<Void> verified = ZipEntrySupport.verify(zip, zip.getEntry(name),
+                                ZipEntrySupport.MAX_APK_UNPACKED_BYTES, budget);
+                        if (!verified.isOk()) {
+                            return Result.fail(verified.errorCode(), verified.errorMessage());
+                        }
+                        entry = writeRaw(out, input, record, copyBuffer);
                     } else {
-                        entry = writeStreamed(out, zip, record);
+                        entry = writeStreamed(out, zip, record, budget);
                     }
                     entry.localOffset = offset;
                     written.add(entry);
@@ -281,7 +291,8 @@ public final class ZipRewriter {
     }
 
     /** Копирование записи без распаковки: только байты сжатых данных. */
-    private static Written writeRaw(CountingOutputStream out, RandomAccessFile input, Record record)
+    private static Written writeRaw(CountingOutputStream out, RandomAccessFile input, Record record,
+                                    byte[] buffer)
             throws IOException {
         Written written = baseRecord(record);
         written.crc = record.crc;
@@ -290,7 +301,6 @@ public final class ZipRewriter {
         writeLocalHeader(out, written);
         long remaining = record.csize;
         input.seek(record.dataOffset);
-        byte[] buffer = new byte[BUFFER_SIZE];
         while (remaining > 0) {
             int chunk = (int) Math.min(buffer.length, remaining);
             int read = input.read(buffer, 0, chunk);
@@ -328,7 +338,8 @@ public final class ZipRewriter {
      * поэтому данные читаются совместимым механизмом и пишутся с дескриптором
      * данных. Это редкий путь — только для записей с поломанным каталогом.
      */
-    private static Written writeStreamed(CountingOutputStream out, ZipFile zip, Record record)
+    private static Written writeStreamed(CountingOutputStream out, ZipFile zip, Record record,
+                                         ZipEntrySupport.ExpansionBudget budget)
             throws IOException {
         if (record.encrypted()) {
             throw new IOException("Entry " + record.name() + " is encrypted; patching is impossible");
@@ -356,7 +367,7 @@ public final class ZipRewriter {
         try {
             copied = verified.isOk()
                     ? ZipEntrySupport.copy(zip, entry, sink,
-                            ZipEntrySupport.MAX_APK_UNPACKED_BYTES)
+                            ZipEntrySupport.MAX_APK_UNPACKED_BYTES, budget)
                     : verified;
             compressed.finish();
         } finally {
@@ -717,7 +728,7 @@ public final class ZipRewriter {
     }
 
     private static void readLocalHeader(RandomAccessFile input, Record record) throws IOException {
-        if (record.localOffset <= 0 || record.localOffset + 30 > input.length()) {
+        if (record.localOffset < 0 || record.localOffset + 30 > input.length()) {
             record.broken = true;
             return;
         }

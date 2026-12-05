@@ -33,6 +33,19 @@ public final class Formatters {
         return days + " d ago";
     }
 
+    /** Localized UI variant; the pure overload remains available for diagnostics. */
+    public static String humanAge(android.content.Context context, long ageMs) {
+        if (ageMs < 0) return context.getString(R.string.moduled_time_unknown);
+        long seconds = ageMs / 1000;
+        if (seconds < 5) return context.getString(R.string.moduled_time_now);
+        if (seconds < 60) return context.getString(R.string.moduled_time_seconds, seconds);
+        long minutes = seconds / 60;
+        if (minutes < 60) return context.getString(R.string.moduled_time_minutes, minutes);
+        long hours = minutes / 60;
+        if (hours < 24) return context.getString(R.string.moduled_time_hours, hours);
+        return context.getString(R.string.moduled_time_days, hours / 24);
+    }
+
     /** Размер в байтах — человекочитаемо, но без потери смысла лимитов. */
     public static String humanSize(long bytes) {
         if (bytes < 0) {
@@ -57,6 +70,10 @@ public final class Formatters {
     /** Точное число байтов всегда показывается рядом: лимит конфига байтовый (CFG-01). */
     public static String sizeWithBytes(long bytes) {
         return humanSize(bytes) + " (" + bytes + " bytes)";
+    }
+
+    public static String sizeWithBytes(android.content.Context context, long bytes) {
+        return context.getString(R.string.moduled_size_with_bytes, humanSize(bytes), bytes);
     }
 
     /** Короткий fingerprint SHA-256 для карточки доверия (ТЗ §14.2). */

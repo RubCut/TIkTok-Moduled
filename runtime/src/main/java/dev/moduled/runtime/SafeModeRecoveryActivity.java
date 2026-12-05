@@ -36,7 +36,7 @@ public final class SafeModeRecoveryActivity extends Activity {
         TextView body = new TextView(this);
         body.setText("Crash protection is active after two consecutive crashed launches "
                 + "or damaged safety state. Modules are disabled. "
-                + "The app is running without user or bundled modules, "
+                + "The app is running without modules, "
                 + "including the region module and in-app manager.");
         body.setPadding(0, dp(12), 0, dp(12));
         root.addView(body);

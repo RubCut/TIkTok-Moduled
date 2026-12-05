@@ -1,0 +1,17 @@
+{
+  "name": "RubPine",
+  "version": "0.1.0",
+  "pine": {
+    "repository": "https://github.com/canyie/pine",
+    "commit": "216d910f18b18430a5d21c510affb221a9833a55",
+    "archiveSha256": "e5fe0709a7c475bbb7499473442e891d7f896bd68bbc41acc2497b2aa60604da",
+    "importedPaths": ["core/src/main", "core/consumer-rules.pro", "README.md"],
+    "license": "Anti 996, as linked in UPSTREAM_README.md"
+  },
+  "xzEmbedded": {
+    "repository": "https://github.com/tukaani-project/xz-embedded",
+    "commit": "d4a9bc83c72d8087fe36ff388e89599626da7873",
+    "archiveSha256": "bc4bd44cc73bad100a3b783aa470d99a4874638cb36fa986c53149aa559220a3",
+    "license": "See src/main/cpp/external/xz-embedded/COPYING and AUTHORS"
+  }
+}

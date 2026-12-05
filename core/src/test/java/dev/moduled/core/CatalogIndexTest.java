@@ -23,6 +23,54 @@ public class CatalogIndexTest {
         return CatalogIndex.validate(json.getBytes(StandardCharsets.UTF_8));
     }
 
+    private static final String RICH = """
+            {"schemaVersion":1,"name":"OFRepo","generatedAt":"2026-12-04T18:00:00Z",
+             "catalogUrl":"https://example.com/catalog.json","repositoryUrl":"https://github.com/example/repo",
+             "websiteUrl":"https://example.com/","categories":[
+               {"id":"interface","label":"Интерфейс","description":"Profile","aliases":["Interface"]}],
+             "modules":[{"id":"dev.test.badges","name":"Badges","description":"Full description",
+               "manifestUrl":"https://raw.githubusercontent.com/example/badges/main/module.json",
+               "summary":"Community icons","type":"Интерфейс","tags":["profile","TikTok You"],
+               "author":{"name":"Author","url":"https://example.com/"},"status":"listed",
+               "version":"1.0.6","versionCode":7,"apiVersion":1,"entrypoint":"dev.test.Module",
+               "targetPackages":["com.zhiliaoapp.musically"],"downloadUrl":"https://example.com/module.zip",
+               "archiveSha256":"abc","repository":"https://github.com/example/badges",
+               "updatedAt":"2026-12-03T15:46:02.019130Z","compatibility":{"versions":["48.0.4"]},
+               "license":"MIT","testingAndLimitations":"Other versions unverified"}]}
+            """;
+
+    @Test public void readsRichCatalogAndPreservesExactMetadataForOfflineCache() {
+        Result<CatalogIndex> result = parse(RICH);
+        assertTrue(result.errorMessage(), result.isOk());
+        CatalogIndex index = result.value();
+        assertEquals("interface", index.categories.get(0).id);
+        assertEquals(List.of("Interface"), index.categories.get(0).aliases);
+        CatalogIndex.Entry entry = index.modules.get(0);
+        assertEquals("Community icons", entry.summary);
+        assertEquals("Author", entry.authorName);
+        assertEquals("Интерфейс", entry.type);
+        assertEquals("listed", entry.status);
+        assertEquals(7L, entry.versionCode);
+        assertEquals("Other versions unverified", entry.testingAndLimitations);
+        org.junit.Assert.assertArrayEquals(RICH.getBytes(StandardCharsets.UTF_8), index.toJsonBytes());
+        CatalogIndex cached = CatalogIndex.validate(index.toJsonBytes()).value();
+        assertEquals(entry.updatedAt, cached.modules.get(0).updatedAt);
+        assertEquals(1, cached.search("TikTok You").size());
+        assertEquals(1, cached.search("author").size());
+        assertEquals(1, cached.search("Community").size());
+        byte[] returned = index.toJsonBytes();
+        returned[0] = 0;
+        assertTrue(CatalogIndex.validate(index.toJsonBytes()).isOk());
+    }
+
+    @Test public void rejectsMalformedPresentationWithoutWeakeningInstallationUrls() {
+        assertEquals("CATALOG_BAD_METADATA", parse(RICH.replace("\"profile\"", "42")).errorCode());
+        assertEquals("CATALOG_BAD_METADATA", parse(RICH.replace("\"author\":{\"name\":\"Author\",\"url\":\"https://example.com/\"}", "\"author\":42")).errorCode());
+        assertEquals("CATALOG_BAD_METADATA", parse(RICH.replace("\"versionCode\":7", "\"versionCode\":\"7\"")).errorCode());
+        assertEquals("CATALOG_BAD_URL", parse(RICH.replace("https://raw.githubusercontent.com", "http://raw.githubusercontent.com")).errorCode());
+        assertEquals("CATALOG_BAD_URL", parse(RICH.replace("https://github.com/example/badges", "javascript:alert(1)")).errorCode());
+    }
+
     @Test
     public void acceptsDocumentedSchema() {
         Result<CatalogIndex> result = parse(VALID);

@@ -24,6 +24,8 @@ public final class SettingsStore {
     public static final String KEY_LAST_CATALOG_UPDATE = "lastCatalogUpdateMs";
     public static final String KEY_AUTO_CHECK_UPDATES = "autoCheckUpdates";
     public static final String KEY_AUTO_REFRESH_CATALOG = "autoRefreshCatalog";
+    public static final String KEY_NOTIFY_MODULE_UPDATES = "notifyModuleUpdates";
+    public static final String KEY_NOTIFY_TIKTOK_UPDATES = "notifyTikTokUpdates";
     public static final String KEY_RESTART_AFTER_APPLY = "restartAfterApply";
     public static final String KEY_START_SCREEN = "startScreen";
 
@@ -139,6 +141,8 @@ public final class SettingsStore {
 
     public boolean autoCheckUpdates() { return getBoolean(KEY_AUTO_CHECK_UPDATES, true); }
     public boolean autoRefreshCatalog() { return getBoolean(KEY_AUTO_REFRESH_CATALOG, true); }
+    public boolean notifyModuleUpdates() { return getBoolean(KEY_NOTIFY_MODULE_UPDATES, true); }
+    public boolean notifyTikTokUpdates() { return getBoolean(KEY_NOTIFY_TIKTOK_UPDATES, true); }
     public boolean restartAfterApply() { return getBoolean(KEY_RESTART_AFTER_APPLY, true); }
 
     public StartScreen startScreen() {

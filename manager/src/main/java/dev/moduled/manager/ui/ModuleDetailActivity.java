@@ -149,15 +149,6 @@ public final class ModuleDetailActivity extends BaseScreenActivity {
         LinearLayout chips = Widgets.row(this);
         chips.setPadding(0, dp(8), 0, 0);
         chips.addView(statusChip(record));
-        if (record.state.bundled) {
-            LinearLayout.LayoutParams bundledParams = Widgets.wrapWidth(this, 0);
-            bundledParams.leftMargin = dp(6);
-            Chip bundled = Widgets.statusChip(this,
-                    getString(R.string.modules_bundled_badge),
-                    com.google.android.material.R.attr.colorTertiaryContainer,
-                    com.google.android.material.R.attr.colorOnTertiaryContainer);
-            chips.addView(bundled, bundledParams);
-        }
         labels.addView(chips);
 
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
@@ -399,9 +390,6 @@ public final class ModuleDetailActivity extends BaseScreenActivity {
     private String sourceLine(ModuleState state) {
         if (state.origin == ModuleState.Origin.REPOSITORY) {
             return getString(R.string.card_source_repo, state.sourceUrl);
-        }
-        if (state.origin == ModuleState.Origin.BUNDLED) {
-            return getString(R.string.card_source_bundled);
         }
         return getString(R.string.card_source_local);
     }

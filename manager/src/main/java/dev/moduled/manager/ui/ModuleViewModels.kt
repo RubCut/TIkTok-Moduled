@@ -5,7 +5,6 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.moduled.core.Result
-import dev.moduled.manager.BundledModules
 import dev.moduled.manager.TModulesApplication
 import dev.moduled.manager.storage.InstallOutcome
 import dev.moduled.manager.storage.InstallRequest
@@ -43,7 +42,6 @@ class ModulesViewModel : ViewModel() {
     val state: StateFlow<ModulesUiState> = _state.asStateFlow()
     private var app: TModulesApplication? = null
     private var pendingLocalArchive: File? = null
-    private var pendingBundledAsset: String? = null
     private var refreshAgain = false
 
     fun attach(application: TModulesApplication) {
@@ -137,26 +135,6 @@ class ModulesViewModel : ViewModel() {
         }
     }
 
-    fun bundledNames(onLoaded: (List<String>) -> Unit) {
-        val application = app ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            val names = BundledModules.list(application)
-            withContext(Dispatchers.Main.immediate) { onLoaded(names) }
-        }
-    }
-
-    fun installBundled(name: String, confirmReplace: Boolean = false, confirmNewKey: Boolean = false) {
-        val application = app ?: return
-        if (_state.value.busy) return
-        _state.value = _state.value.copy(busy = true, error = null)
-        viewModelScope.launch(Dispatchers.IO) {
-            val result = BundledModules.install(
-                application, application, name, confirmReplace, confirmNewKey
-            )
-            withContext(Dispatchers.Main.immediate) { finishInstall(result, bundledAsset = name) }
-        }
-    }
-
     fun installUri(resolver: ContentResolver, uri: Uri) {
         val application = app ?: return
         if (_state.value.busy) return
@@ -193,24 +171,17 @@ class ModulesViewModel : ViewModel() {
     fun confirmPendingInstall() {
         val application = app ?: return
         val prompt = _state.value.installPrompt ?: return
-        val archive = pendingLocalArchive
-        val bundled = pendingBundledAsset
+        val archive = pendingLocalArchive ?: return
         _state.value = _state.value.copy(busy = true, error = null, installPrompt = null)
         viewModelScope.launch(Dispatchers.IO) {
-            val result = when {
-                archive != null -> ModuleStore(application.modulesRoot()).install(
+            val result = ModuleStore(application.modulesRoot()).install(
                     InstallRequest.fromFile(archive)
                         .confirmReplace(true)
                         .confirmNewKey(prompt.keyChanged)
                         .build()
                 )
-                bundled != null -> BundledModules.install(
-                    application, application, bundled, true, prompt.keyChanged
-                )
-                else -> return@launch
-            }
             withContext(Dispatchers.Main.immediate) {
-                finishInstall(result, archive, bundled)
+                finishInstall(result, archive)
             }
         }
     }
@@ -218,7 +189,6 @@ class ModulesViewModel : ViewModel() {
     fun dismissPendingInstall() {
         pendingLocalArchive?.delete()
         pendingLocalArchive = null
-        pendingBundledAsset = null
         _state.value = _state.value.copy(installPrompt = null)
     }
 
@@ -235,17 +205,15 @@ class ModulesViewModel : ViewModel() {
 
     private fun finishInstall(
         result: Result<InstallOutcome>,
-        localArchive: File? = null,
-        bundledAsset: String? = null
+        localArchive: File? = null
     ) {
         if (!result.isOk() && (result.errorCode() == "INSTALL_REQUIRES_CONFIRMATION" ||
                 result.errorCode() == "INSTALL_KEY_CHANGED")) {
             pendingLocalArchive = localArchive
-            pendingBundledAsset = bundledAsset
             _state.value = _state.value.copy(
                 busy = false,
                 installPrompt = ModulesInstallPrompt(
-                    localArchive?.name ?: bundledAsset ?: "module",
+                    localArchive?.name ?: "module",
                     result.errorMessage(),
                     result.errorCode() == "INSTALL_KEY_CHANGED"
                 )
@@ -254,7 +222,6 @@ class ModulesViewModel : ViewModel() {
         }
         localArchive?.delete()
         pendingLocalArchive = null
-        pendingBundledAsset = null
         _state.value = _state.value.copy(
             busy = false,
             message = if (result.isOk()) "Module installed and disabled" else null,

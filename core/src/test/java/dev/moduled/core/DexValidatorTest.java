@@ -3,6 +3,8 @@ package dev.moduled.core;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.Test;
 
 public class DexValidatorTest {
@@ -36,6 +38,23 @@ public class DexValidatorTest {
     public void acceptsWellFormedHeader() {
         Result<Void> result = DexValidator.validate(validDex());
         assertTrue(result.errorMessage(), result.isOk());
+    }
+
+    @Test
+    public void validatesFileFromHeaderWithoutReadingItsContents() throws Exception {
+        byte[] dex = validDex();
+        Path file = Files.createTempFile("dex-validator", ".dex");
+        try {
+            Files.write(file, dex);
+            Result<Void> result = DexValidator.validateFile(file);
+            assertTrue(result.errorMessage(), result.isOk());
+
+            dex[0] = 'x';
+            Files.write(file, dex);
+            assertEquals("DEX_BAD_MAGIC", DexValidator.validateFile(file).errorCode());
+        } finally {
+            Files.deleteIfExists(file);
+        }
     }
 
     @Test

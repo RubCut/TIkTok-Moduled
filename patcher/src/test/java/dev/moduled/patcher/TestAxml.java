@@ -160,6 +160,39 @@ final class TestAxml {
         return index;
     }
 
+    static byte[] splitManifest(String packageName, long version, String split,
+                                String configFor, String dependency) {
+        return splitManifest(packageName, version, split, configFor, dependency, false, null, null);
+    }
+
+    static byte[] splitManifest(String packageName, long version, String split,
+                                String configFor, String dependency, boolean splitRequired,
+                                String requiredTypes, String providedTypes) {
+        TestAxml axml = new TestAxml();
+        for (String[] resource : ATTRIBUTE_RESOURCES) axml.intern(resource[0]);
+        axml.intern("android");
+        axml.intern(ANDROID_NS);
+        List<Object[]> attributes = new ArrayList<>();
+        attributes.add(new Object[] {"package", packageName, 3});
+        attributes.add(new Object[] {"versionCode", version, 0x10});
+        if (split != null) attributes.add(new Object[] {"split", split, 3});
+        if (configFor != null) attributes.add(new Object[] {"configForSplit", configFor, 3});
+        if (splitRequired) attributes.add(new Object[] {"isSplitRequired", 1L, 0x12});
+        if (requiredTypes != null) attributes.add(new Object[] {"requiredSplitTypes", requiredTypes, 3});
+        if (providedTypes != null) attributes.add(new Object[] {"splitTypes", providedTypes, 3});
+        axml.startElement("manifest", attributes.toArray(new Object[0][]));
+        axml.startElement("uses-sdk", new Object[][] {{"minSdkVersion", 28L, 0x10}, {"targetSdkVersion", 35L, 0x10}});
+        axml.endElement("uses-sdk");
+        if (dependency != null) {
+            axml.startElement("uses-split", new Object[][] {{"name", dependency, 3}});
+            axml.endElement("uses-split");
+        }
+        axml.startElement("application", new Object[0][]);
+        axml.endElement("application");
+        axml.endElement("manifest");
+        return axml.build();
+    }
+
     private void startElement(String name, Object[][] attributes) {
         ByteArrayOutputStream chunk = new ByteArrayOutputStream();
         int attributeCount = attributes.length;
@@ -181,7 +214,8 @@ final class TestAxml {
             String attributeName = (String) attribute[0];
             Object value = attribute[1];
             int dataType = (Integer) attribute[2];
-            writeInt(chunk, "package".equals(attributeName) ? -1 : intern(ANDROID_NS));
+            writeInt(chunk, "package".equals(attributeName) || "split".equals(attributeName)
+                    || "configForSplit".equals(attributeName) ? -1 : intern(ANDROID_NS));
             writeInt(chunk, intern(attributeName));
             if (dataType == 3) {
                 int valueIndex = intern(String.valueOf(value));

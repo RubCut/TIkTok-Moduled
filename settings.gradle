@@ -16,6 +16,7 @@ rootProject.name = "tiktok-moduled"
 include ':core'
 include ':module-api'
 include ':runtime'
+include ':rubpine'
 include ':standalone-ui'
 include ':patcher'
 include ':manager'

@@ -26,7 +26,41 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class UrlFetcher implements HttpFetcher {
 
-    private static final String[] TEXT_TYPES = {"application/json", "text/"};
+    private static final String[] TEXT_TYPES = {"application/json", "application/atom+xml", "text/"};
+
+    @Override
+    public long contentLength(String url, int timeoutMs, int maxRedirects,
+                              AtomicBoolean cancel) throws IOException {
+        String current = url;
+        for (int redirect = 0; redirect <= maxRedirects; redirect++) {
+            if (cancel != null && cancel.get()) throw new IOException("Update check cancelled");
+            Result<Void> allowed = UrlPolicy.check(current);
+            if (!allowed.isOk()) throw new IOException(allowed.errorMessage());
+            HttpURLConnection connection = (HttpURLConnection) new URL(current).openConnection();
+            try {
+                connection.setRequestMethod("HEAD");
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(timeoutMs);
+                connection.setReadTimeout(timeoutMs);
+                connection.setRequestProperty("User-Agent", "TModules/1.1.0");
+                int status = connection.getResponseCode();
+                if (status >= 300 && status < 400) {
+                    String location = connection.getHeaderField("Location");
+                    if (location == null || location.isEmpty()) throw new IOException("Redirect without Location");
+                    current = new URL(new URL(current), location).toString();
+                    continue;
+                }
+                if (status != HttpURLConnection.HTTP_OK) throw new IOException("HTTP " + status + " for " + current);
+                if (cancel != null && cancel.get()) throw new IOException("Update check cancelled");
+                long size = connection.getContentLengthLong();
+                if (size <= 0) throw new IOException("Update APK size is missing");
+                return size;
+            } finally {
+                connection.disconnect();
+            }
+        }
+        throw new IOException("Too many update redirects");
+    }
 
     @Override
     public byte[] fetch(String url, long maxBytes, int timeoutMs, int maxRedirects,
@@ -45,7 +79,7 @@ public final class UrlFetcher implements HttpFetcher {
     private byte[] fetch(String url, long maxBytes, int timeoutMs, int maxRedirects,
                          CancellationChecker cancel) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        long total = copy(url, out, maxBytes, timeoutMs, maxRedirects, cancel, false);
+        long total = copy(url, out, maxBytes, timeoutMs, maxRedirects, cancel, false, null);
         if (total < 0) {
             throw new IOException("Download cancelled");
         }
@@ -68,12 +102,26 @@ public final class UrlFetcher implements HttpFetcher {
 
     private long fetchToFile(String url, File target, long maxBytes, int timeoutMs,
                              int maxRedirects, CancellationChecker cancel) throws IOException {
+        return fetchToFile(url, target, maxBytes, timeoutMs, maxRedirects, cancel, null);
+    }
+
+    @Override
+    public long fetchToFile(String url, File target, long maxBytes, int timeoutMs,
+                            int maxRedirects, AtomicBoolean cancel,
+                            ProgressListener progress) throws IOException {
+        return fetchToFile(url, target, maxBytes, timeoutMs, maxRedirects,
+                () -> cancel != null && cancel.get(), progress);
+    }
+
+    private long fetchToFile(String url, File target, long maxBytes, int timeoutMs,
+                             int maxRedirects, CancellationChecker cancel,
+                             ProgressListener progress) throws IOException {
         File parent = target.getParentFile();
         if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
             throw new IOException("Cannot create directory for download: " + parent);
         }
         try (FileOutputStream out = new FileOutputStream(target)) {
-            long total = copy(url, out, maxBytes, timeoutMs, maxRedirects, cancel, true);
+            long total = copy(url, out, maxBytes, timeoutMs, maxRedirects, cancel, true, progress);
             out.getFD().sync();
             if (total < 0) {
                 //noinspection ResultOfMethodCallIgnored
@@ -85,7 +133,8 @@ public final class UrlFetcher implements HttpFetcher {
     }
 
     private long copy(String url, java.io.OutputStream out, long maxBytes, int timeoutMs,
-                      int maxRedirects, CancellationChecker cancel, boolean flushToFile)
+                      int maxRedirects, CancellationChecker cancel, boolean flushToFile,
+                      ProgressListener progress)
             throws IOException {
         if (cancel.isCancelled()) {
             return -1;
@@ -96,6 +145,7 @@ public final class UrlFetcher implements HttpFetcher {
             throw new IOException(policy.errorCode() + ": " + policy.errorMessage());
         }
         long total = 0;
+        long lastProgressNs = System.nanoTime();
         for (int redirect = 0; redirect <= maxRedirects; redirect++) {
             if (cancel.isCancelled()) {
                 return -1;
@@ -106,7 +156,7 @@ public final class UrlFetcher implements HttpFetcher {
                 connection.setConnectTimeout(timeoutMs);
                 connection.setReadTimeout(timeoutMs);
                 connection.setRequestProperty("Accept", "application/json, */*");
-                connection.setRequestProperty("User-Agent", "TModules/0.1");
+                connection.setRequestProperty("User-Agent", "TModules/1.1.0");
                 int status = connection.getResponseCode();
                 if (cancel.isCancelled()) {
                     return -1;
@@ -154,11 +204,16 @@ public final class UrlFetcher implements HttpFetcher {
                                     + " bytes: " + current);
                         }
                         out.write(buffer, 0, read);
+                        if (progress != null && System.nanoTime() - lastProgressNs >= 100_000_000L) {
+                            progress.onProgress(total);
+                            lastProgressNs = System.nanoTime();
+                        }
                     }
                 }
                 if (cancel.isCancelled()) {
                     return -1;
                 }
+                if (progress != null) progress.onProgress(total);
                 return total;
             } finally {
                 connection.disconnect();

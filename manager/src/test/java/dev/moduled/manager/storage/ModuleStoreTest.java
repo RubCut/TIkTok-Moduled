@@ -336,17 +336,26 @@ public class ModuleStoreTest {
     }
 
     @Test
-    public void bundledModuleCanBeEnabledOnInstall() throws IOException {
+    public void freshModuleStaysDisabledEvenWhenEnableAfterInstallWasRequested() throws IOException {
         File archive = TestModulePackage.buildValid(packages, "region.zip",
                 "dev.moduled.region", "1.0.0", 1);
-        Result<InstallOutcome> result = store.install(InstallRequest.bundled(archive)
+        Result<InstallOutcome> result = store.install(InstallRequest.fromFile(archive)
                 .enableAfterInstall(true)
                 .trustConfirmed(true)
                 .build());
         assertTrue(result.errorMessage(), result.isOk());
-        assertTrue(result.value().record.state.bundled);
-        assertTrue(result.value().enabled);
-        assertEquals(ModuleState.Origin.BUNDLED, result.value().record.state.origin);
+        assertFalse(result.value().enabled);
+        assertEquals(ModuleState.Origin.LOCAL_FILE, result.value().record.state.origin);
+    }
+
+    @Test public void legacyBundledStateRetainsEnabledTrustAndAppliedGeneration() {
+        ModuleState state = ModuleState.decode("{\"origin\":\"BUNDLED\",\"bundled\":true,"
+                + "\"enabled\":true,\"trustConfirmed\":true,\"appliedGeneration\":42}");
+        assertEquals(ModuleState.Origin.LOCAL_FILE, state.origin);
+        assertTrue(state.enabled);
+        assertTrue(state.trustConfirmed);
+        assertEquals(42, state.appliedGeneration);
+        assertFalse(state.encode().contains("bundled"));
     }
 
     @Test

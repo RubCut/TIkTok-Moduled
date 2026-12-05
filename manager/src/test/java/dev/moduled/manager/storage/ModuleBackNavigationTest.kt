@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.Role
 import dev.moduled.manager.R
 import dev.moduled.manager.TModulesApplication
 import dev.moduled.manager.ui.MainActivity
+import dev.moduled.manager.ui.SettingsSection
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertFalse
@@ -126,10 +127,10 @@ class ModuleBackNavigationTest {
         // Keep these visits in one composition: the bug is a stale callback after
         // changing tabs, not navigation from a freshly constructed detail screen.
         click(activity.getString(R.string.screen_settings))
-        click(activity.getString(R.string.screen_access))
+        click(activity.getString(R.string.settings_section_access))
         activity.onBackPressedDispatcher.onBackPressed()
         settle()
-        await { texts().contains(activity.getString(R.string.settings_theme)) }
+        await { texts().contains(activity.getString(R.string.settings_section_appearance)) }
 
         click(activity.getString(R.string.screen_modules))
         click(activity.getString(R.string.screen_module_card))
@@ -144,11 +145,14 @@ class ModuleBackNavigationTest {
         settle()
         await { texts().contains(activity.getString(R.string.modules_install_file)) }
         assertFalse(activity.isFinishing)
+        settingsSectionsKeepTheirDescriptionsAndNestedBackStack()
+        reorganizedUpdateSwitchesPersistIndependently()
         selectStartScreenAndOpenNewSession()
     }
 
     private fun selectStartScreenAndOpenNewSession() {
         click(activity.getString(R.string.screen_settings))
+        click(activity.getString(R.string.settings_section_behavior))
         await { texts().contains(activity.getString(R.string.settings_start_screen)) }
         val label = activity.getString(R.string.screen_modules)
         val choice = nodes().first { node ->
@@ -160,10 +164,70 @@ class ModuleBackNavigationTest {
         settle()
         val app = RuntimeEnvironment.getApplication() as TModulesApplication
         assertTrue(app.settings().startScreen() == SettingsStore.StartScreen.MODULES)
-        assertTrue(texts().contains(activity.getString(R.string.settings_theme)))
+        assertTrue(texts().contains(activity.getString(R.string.settings_section_behavior)))
         controller.pause().stop().destroy()
         controller = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
         activity = controller.get()
         await { texts().contains(activity.getString(R.string.modules_install_file)) }
+    }
+
+    // Keep settings visits in the same Compose host as the existing tab/back regression.
+    private fun settingsSectionsKeepTheirDescriptionsAndNestedBackStack() {
+        click(activity.getString(R.string.screen_settings))
+        for (section in SettingsSection.entries) {
+            await { texts().contains(activity.getString(section.summary)) }
+            click(activity.getString(section.title))
+            assertTrue(texts().contains(activity.getString(section.title)))
+            click(activity.getString(R.string.cd_back))
+            await { texts().contains(activity.getString(R.string.settings_index_note)) }
+        }
+        click(activity.getString(R.string.settings_section_logs))
+        await { texts().contains(activity.getString(R.string.settings_log_privacy_unavailable)) }
+        assertTrue(texts().contains(activity.getString(R.string.settings_auto_copy_unavailable)))
+        val disabled = nodes().filter { it.config.contains(SemanticsProperties.Disabled) }
+        assertTrue(disabled.count { it.config.getOrElse(SemanticsProperties.Role) { Role.Button } == Role.RadioButton } >= 3)
+        assertTrue(disabled.any { it.config.getOrElse(SemanticsProperties.Role) { Role.Button } == Role.Switch })
+        click(activity.getString(R.string.screen_diagnostics))
+        await { texts().contains(activity.getString(R.string.diagnostics_crash_coverage)) }
+        activity.onBackPressedDispatcher.onBackPressed()
+        settle()
+        await { texts().contains(activity.getString(R.string.settings_log_privacy_unavailable)) }
+        click(activity.getString(R.string.screen_diagnostics))
+        click(activity.getString(R.string.action_close))
+        await { texts().contains(activity.getString(R.string.settings_log_privacy_unavailable)) }
+        activity.onBackPressedDispatcher.onBackPressed()
+        settle()
+        await { texts().contains(activity.getString(R.string.settings_index_note)) }
+        assertFalse(activity.isFinishing)
+    }
+
+    private fun reorganizedUpdateSwitchesPersistIndependently() {
+        val settings = (activity.application as TModulesApplication).settings()
+        val managerChecks = settings.autoCheckUpdates()
+        val moduleChecks = settings.notifyModuleUpdates()
+        val tikTokChecks = settings.notifyTikTokUpdates()
+        val catalogRefresh = settings.autoRefreshCatalog()
+        click(activity.getString(R.string.screen_settings))
+        click(activity.getString(R.string.settings_section_updates))
+        await { texts().contains(activity.getString(R.string.settings_updates_independent_note)) }
+        click(activity.getString(R.string.settings_auto_updates))
+        click(activity.getString(R.string.settings_auto_catalog))
+        assertTrue(settings.autoCheckUpdates() != managerChecks)
+        assertTrue(settings.autoRefreshCatalog() != catalogRefresh)
+        assertTrue(settings.notifyModuleUpdates() == moduleChecks)
+        assertTrue(settings.notifyTikTokUpdates() == tikTokChecks)
+        click(activity.getString(R.string.cd_back))
+        click(activity.getString(R.string.settings_notifications))
+        click(activity.getString(R.string.notifications_modules))
+        assertTrue(settings.notifyModuleUpdates() != moduleChecks)
+        assertTrue(settings.notifyTikTokUpdates() == tikTokChecks)
+        assertTrue(settings.autoCheckUpdates() != managerChecks)
+        click(activity.getString(R.string.cd_back))
+        click(activity.getString(R.string.settings_section_updates))
+        click(activity.getString(R.string.settings_auto_updates))
+        assertTrue(settings.autoCheckUpdates() == managerChecks)
+        assertTrue(settings.autoRefreshCatalog() != catalogRefresh)
+        click(activity.getString(R.string.cd_back))
+        await { texts().contains(activity.getString(R.string.settings_index_note)) }
     }
 }

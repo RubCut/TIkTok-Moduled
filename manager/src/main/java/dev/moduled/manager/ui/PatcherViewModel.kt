@@ -15,11 +15,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import dev.moduled.core.Limits
 import dev.moduled.manager.AppExecutors
-import dev.moduled.manager.BundledModules
 import dev.moduled.manager.TModulesApplication
+import dev.moduled.manager.apkmirror.ApkMirrorClient
+import dev.moduled.manager.apkmirror.OriginalApkVerifier
+import dev.moduled.manager.notifications.PatcherTaskService
 import dev.moduled.patcher.AbiSupport
 import dev.moduled.patcher.ApkAnalysis
 import dev.moduled.patcher.ApkAnalyzer
+import dev.moduled.patcher.ApkSet
 import dev.moduled.patcher.CompatibilityProfile
 import dev.moduled.patcher.PatchOutcome
 import dev.moduled.patcher.PatcherEngine
@@ -40,6 +43,7 @@ import java.text.SimpleDateFormat
 import java.util.Arrays
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** State holder for the embedded patcher tab. It never retains an Activity. */
 class PatcherViewModel(application: Application) : AndroidViewModel(application) {
@@ -56,6 +60,8 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
     private val eventChannel = Channel<PatcherEffect>(Channel.BUFFERED)
     private val installReceiver: BroadcastReceiver
     private var selectedApk: File? = null
+    private var selectedSet: ApkSet? = null
+    private var selectedSource: File? = null
     private var payloadDex: File? = null
     private var payloadNativeRoot: File? = null
     private var signingKey: SigningKeys.Loaded? = null
@@ -69,6 +75,10 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
     private var pendingStorePassword: CharArray? = null
     private var pendingKeyPassword: CharArray? = null
     private var pendingAliases: List<String> = emptyList()
+    private var downloadToken = AtomicBoolean(false)
+    private var foregroundTask: String? = null
+    private var pendingApkExport: PatchOutcome? = null
+    private val sessionStartedAt = System.currentTimeMillis()
 
     val state: StateFlow<PatcherUiState> = _state.asStateFlow()
     val effects: Flow<PatcherEffect> = eventChannel.receiveAsFlow()
@@ -85,6 +95,7 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
         )
         initializeDefaultSigningKey()
         preparePayload()
+        restorePreviousApk()
     }
 
     fun pickApkRequested() {
@@ -118,7 +129,8 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectApk(uri: Uri) {
-        selectedApk = null
+        if (state.value.busy) return
+        clearSelectedInput()
         val generation = ++apkGeneration
         patchGeneration++
         lastStage = ""
@@ -126,9 +138,12 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
         update {
             it.copy(
                 analysis = null,
+                splitCount = 0,
                 outcome = null,
+                restoredApk = false,
                 error = null,
-                busy = false,
+                errorDetailsExpanded = false,
+                busy = true,
                 progress = PatcherProgress.indeterminate(app.getString(
                     dev.moduled.manager.R.string.patcher_progress_started)),
                 log = emptyList()
@@ -149,7 +164,7 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
                 partial = File.createTempFile("input-", ".apk.part", work)
                 val partialName = partial.name
                 copy = File(work, partialName.removeSuffix(".part"))
-                copyUri(uri, partial, Limits.MAX_APK_FILE_BYTES)
+                copyUri(uri, partial, Limits.MAX_APK_SET_FILE_BYTES)
                 if (!partial.renameTo(copy)) {
                     throw IOException("Could not finish copying the APK to internal storage")
                 }
@@ -163,36 +178,140 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
             }
             onMainIfCurrent({ generation == apkGeneration }) {
                 appendLog("File copied to internal storage")
-                setProgressIndeterminate("Analyzing APK…")
+                setProgressIndeterminate(app.getString(dev.moduled.manager.R.string.patcher_stage_analyzing))
             }
             val inputCopy = copy ?: return@background
-            val analyzed = ApkAnalyzer.analyze(inputCopy)
+            val analyzed = ApkSet.open(inputCopy, work)
             val copiedApk = inputCopy
-            onMainIfCurrent({ generation == apkGeneration }) {
+            executors.main {
+                if (cleared || generation != apkGeneration) {
+                    if (analyzed.isOk()) analyzed.value().close()
+                    copiedApk.delete()
+                    return@main
+                }
                 if (!analyzed.isOk()) {
                     copiedApk.delete()
                     fail(analyzed.errorCode(), analyzed.errorMessage())
-                    return@onMainIfCurrent
+                    return@main
                 }
-                selectedApk = copiedApk
-                val value = analyzed.value()
+                val input = analyzed.value()
+                selectedSet = input
+                selectedSource = copiedApk
+                selectedApk = input.base.file
+                val value = input.base
                 update {
                     it.copy(
+                        busy = false,
                         analysis = value,
+                        splitCount = input.members.size - 1,
                         outcome = null,
                         error = null,
-                        progress = PatcherProgress.complete("APK analyzed")
+                        progress = PatcherProgress.complete(app.getString(dev.moduled.manager.R.string.patcher_analysis_title))
                     )
                 }
                 appendLog("APK read: ${value.packageId} ${value.versionName}")
+                if (input.isBundle) appendLog("Bundle: base + ${input.members.size - 1} splits; ABIs: ${input.abis}")
+                rememberOriginalVersion(value)
                 appendLog("ABI entries: ${value.abis.size}, .so: ${value.nativeLibraries.size}, DEX: ${value.dexEntries.size}")
             }
         }
     }
 
+    fun downloadLatestApk() {
+        if (state.value.busy) return
+        val generation = ++apkGeneration
+        val operation = AtomicBoolean(false).also { downloadToken.set(true); downloadToken = it }
+        patchGeneration++
+        lastStage = ""
+        clearSelectedInput()
+        log.clear()
+        update { it.copy(busy = true, downloadingApk = true, analysis = null, splitCount = 0, outcome = null,
+            restoredApk = false,
+            error = null, errorDetailsExpanded = false, log = emptyList(),
+            progress = PatcherProgress.indeterminate(app.getString(dev.moduled.manager.R.string.patcher_mirror_resolving))) }
+        startForegroundTask(app.getString(dev.moduled.manager.R.string.patcher_mirror_downloading), ::cancelApkDownload) {
+            executors.background {
+                var downloaded: File? = null
+                var prepared: ApkSet? = null
+                try {
+                    val mirror = ApkMirrorClient()
+                    val apk = mirror.resolve(Build.SUPPORTED_ABIS.toList(), Build.VERSION.SDK_INT, operation)
+                    onMainIfCurrent({ generation == apkGeneration && !operation.get() }) {
+                        appendLog("APKMirror: TikTok ${apk.variant.version} · ${apk.variant.abis.joinToString()}")
+                        setProgressIndeterminate(app.getString(dev.moduled.manager.R.string.patcher_mirror_downloading))
+                    }
+                    downloaded = mirror.download(apk, File(app.storageRoot(), "patcher-input"), operation) { bytes ->
+                        onMainIfCurrent({ generation == apkGeneration && !operation.get() }) {
+                            val stage = app.getString(dev.moduled.manager.R.string.patcher_mirror_bytes,
+                                dev.moduled.ui.Formatters.humanSize(bytes), dev.moduled.ui.Formatters.humanSize(apk.size))
+                            updateProgress((bytes * 100 / apk.size).coerceAtMost(100).toInt(), stage)
+                        }
+                    }
+                    onMainIfCurrent({ generation == apkGeneration && !operation.get() }) {
+                        setProgressIndeterminate(app.getString(dev.moduled.manager.R.string.patcher_mirror_verifying))
+                    }
+                    val result = ApkSet.open(downloaded, File(app.storageRoot(), "patcher-input"))
+                    if (!result.isOk) throw IOException("${result.errorCode()}: ${result.errorMessage()}")
+                    val input = result.value().also { prepared = it }
+                    val analysis = input.base
+                    if (apk.variant.bundle) OriginalApkVerifier.verifyBundle(input, apk)
+                    else OriginalApkVerifier.verify(downloaded, apk, analysis, Build.VERSION.SDK_INT)
+                    if (operation.get()) throw IOException("Download cancelled")
+                    val ready = downloaded
+                    downloaded = null
+                    prepared = null
+                    executors.main {
+                        if (cleared || generation != apkGeneration || operation.get()) { input.close(); ready?.delete(); return@main }
+                        selectedSource = ready
+                        selectedSet = input
+                        selectedApk = analysis.file
+                        rememberOriginalVersion(analysis)
+                        update { it.copy(busy = false, downloadingApk = false, analysis = analysis,
+                            splitCount = input.members.size - 1, error = null,
+                            progress = PatcherProgress.complete(app.getString(dev.moduled.manager.R.string.patcher_mirror_ready))) }
+                        appendLog("Verified original APK: ${analysis.packageId} ${analysis.versionName}; SHA-256 and TikTok signer match")
+                        finishForegroundTask(app.getString(dev.moduled.manager.R.string.patcher_mirror_ready))
+                    }
+                } catch (error: Exception) {
+                    prepared?.close()
+                    downloaded?.delete()
+                    onMainIfCurrent({ generation == apkGeneration && !operation.get() }) {
+                        fail("MIRROR_DOWNLOAD", error.message)
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelApkDownload() {
+        if (!state.value.downloadingApk) return
+        downloadToken.set(true)
+        apkGeneration++
+        update { it.copy(busy = false, downloadingApk = false,
+            progress = PatcherProgress(), error = null) }
+        appendLog(app.getString(dev.moduled.manager.R.string.patcher_mirror_cancelled))
+        finishForegroundTask(app.getString(dev.moduled.manager.R.string.patcher_mirror_cancelled), notify = false)
+    }
+
+    private fun rememberOriginalVersion(analysis: ApkAnalysis) {
+        if (analysis.packageId == ApkMirrorClient.PACKAGE) app.getSharedPreferences("original-tiktok", 0)
+            .edit().putString("selectedVersion", analysis.versionName).apply()
+    }
+
+    private fun clearSelectedInput() {
+        selectedSet?.close()
+        selectedSet = null
+        selectedSource?.delete()
+        selectedSource = null
+        selectedApk?.delete()
+        selectedApk = null
+    }
+
     fun startPatch() {
+        if (state.value.busy) return
         val currentAnalysis = state.value.analysis ?: return
         val apk = selectedApk ?: return
+        val input = selectedSet
         val key = signingKey
         if (key == null) {
             fail("SIGNING", app.getString(dev.moduled.manager.R.string.patcher_signing_missing))
@@ -208,13 +327,25 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
         log.clear()
         lastStage = ""
         update { it.copy(log = emptyList(), error = null) }
-        setProgressIndeterminate("Preparing patch…")
+        setProgressIndeterminate(app.getString(dev.moduled.manager.R.string.patcher_stage_preparing))
         appendLog("Starting patch: ${currentAnalysis.packageId} ${currentAnalysis.versionName}")
-        executors.background {
+        val interrupted = AtomicBoolean(false)
+        var started = false
+        startForegroundTask(app.getString(dev.moduled.manager.R.string.notification_patching_title), interrupted = {
+            interrupted.set(true)
+            if (started) setProgressIndeterminate(app.getString(dev.moduled.manager.R.string.patcher_task_stopping))
+            else fail("BACKGROUND_TASK", null)
+        }) {
+          started = true
+          executors.background {
+           try {
+             if (interrupted.get()) throw IOException("Patch interrupted")
             val engine = PatcherEngine(
                 payload(), File(app.storageRoot(), "patcher-work")
             )
-            val planned = engine.plan(
+            val planned = if (input != null) input.plan(
+                engine, profileFor(currentAnalysis), selectedAbis(currentAnalysis), null, key.fingerprint
+            ) else engine.plan(
                 apk, profileFor(currentAnalysis), selectedAbis(currentAnalysis),
                 null, key.fingerprint, null
             )
@@ -225,7 +356,8 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
                 }
                 return@background
             }
-            val plan = planned.value()
+             val plan = planned.value()
+             if (interrupted.get()) throw IOException("Patch interrupted")
             onMainIfCurrent({ generation == patchGeneration }) {
                 appendLog("Plan: ${if (plan.canProceed()) "ready to patch" else "blocked"}")
             }
@@ -240,16 +372,24 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
             onMainIfCurrent({ generation == patchGeneration }) {
                 appendLog("Output directory: $publicDir")
             }
-            val outputName = "${currentAnalysis.packageId}-tmoduled-v${currentAnalysis.versionName}.apk"
-            val patched = engine.patch(
-                plan, apk, key, outputName, publicDir
-            ) { percent, stage ->
-                onMainIfCurrent({ generation == patchGeneration }) {
-                    updateProgress(percent, stage)
-                }
-            }
-            onMainIfCurrent({ generation == patchGeneration }) {
-                setBusy(false)
+            val version = currentAnalysis.versionName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)
+            val extension = if (input?.isBundle == true) "apks" else "apk"
+            val outputName = "${currentAnalysis.packageId}-tmoduled-v$version.$extension"
+            val listener = PatcherEngine.ProgressListener { percent, stage ->
+                 if (interrupted.get()) throw IOException("Patch interrupted")
+                 onMainIfCurrent({ generation == patchGeneration && !interrupted.get() }) {
+                     updateProgress(percent, localizedPatchStage(stage))
+                 }
+             }
+            val patched = if (input != null) input.patch(engine, plan, key, outputName, publicDir, listener)
+                else engine.patch(plan, apk, key, outputName, publicDir, listener)
+             if (interrupted.get()) throw IOException("Patch interrupted")
+             onMainIfCurrent({ generation == patchGeneration }) {
+                 setBusy(false)
+                 if (interrupted.get()) {
+                     fail("BACKGROUND_TASK", null)
+                     return@onMainIfCurrent
+                 }
                 if (!patched.isOk()) {
                     fail(patched.errorCode(), patched.errorMessage())
                     return@onMainIfCurrent
@@ -260,14 +400,21 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
                     fail("VERIFY", outcome.blockers.joinToString("\n"))
                     return@onMainIfCurrent
                 }
-                updateProgress(100, "Done")
-                update { it.copy(progress = it.progress.copy(active = false), outcome = outcome, error = null) }
+                updateProgress(100, app.getString(dev.moduled.manager.R.string.patcher_stage_done))
+                update { it.copy(progress = it.progress.copy(active = false), outcome = outcome,
+                    restoredApk = false, error = null) }
                 appendLog("Patched APK: ${outcome.output}")
                 appendLog("SHA-256: ${outcome.sha256}")
                 outcome.checks.forEach { appendLog("Check: $it") }
                 emit(PatcherEffect.Toast(app.getString(dev.moduled.manager.R.string.patcher_ready_to_install)))
-                offerBundledRegionModule()
+                finishForegroundTask(app.getString(dev.moduled.manager.R.string.patcher_ready_to_install))
             }
+           } catch (error: Exception) {
+               onMainIfCurrent({ generation == patchGeneration }) {
+                   fail(if (interrupted.get()) "BACKGROUND_TASK" else "PATCH_FAILED", error.message)
+               }
+           }
+          }
         }
     }
 
@@ -316,6 +463,7 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun installApk() {
+        if (state.value.busy) return
         val output = state.value.outcome?.output
         if (output == null || !output.isFile) {
             emit(PatcherEffect.Toast(app.getString(dev.moduled.manager.R.string.patcher_installer_missing)))
@@ -328,6 +476,82 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         installThroughSession(output)
+    }
+
+    fun requestApkExport() {
+        if (state.value.busy) return
+        val outcome = state.value.outcome
+        val apk = outcome?.output
+        if (apk == null || !apk.isFile) {
+            apkExportUnavailable()
+            return
+        }
+        pendingApkExport = outcome
+        emit(PatcherEffect.SaveApk(apk.name))
+    }
+
+    fun saveApk(uri: Uri?) {
+        val outcome = pendingApkExport ?: return
+        pendingApkExport = null
+        if (uri == null || state.value.busy) return
+        val saving = app.getString(dev.moduled.manager.R.string.patcher_export_saving)
+        update { it.copy(busy = true, progress = PatcherProgress.indeterminate(saving)) }
+        executors.background {
+            try {
+                app.contentResolver.openOutputStream(uri, "w").use { output ->
+                    if (output == null) throw IOException("Could not open the destination for writing")
+                    PatchedApkExport.copy(outcome.output, outcome.sizeBytes, outcome.sha256, output)
+                }
+                onMain {
+                    val saved = app.getString(dev.moduled.manager.R.string.patcher_export_saved)
+                    update { it.copy(busy = false, progress = PatcherProgress.complete(saved)) }
+                    appendLog(saved)
+                    emit(PatcherEffect.Toast(saved))
+                }
+            } catch (error: Exception) {
+                // The CreateDocument destination is a new export; retain the original patch result.
+                runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }
+                onMain {
+                    val message = app.getString(dev.moduled.manager.R.string.patcher_export_failed,
+                        error.message ?: error.javaClass.simpleName)
+                    update { it.copy(busy = false, progress = it.progress.failed(message)) }
+                    appendLog(message)
+                    emit(PatcherEffect.Toast(message))
+                }
+            }
+        }
+    }
+
+    fun shareApk() {
+        if (state.value.busy) return
+        val apk = state.value.outcome?.output
+        if (apk == null || !apk.isFile) {
+            apkExportUnavailable()
+            return
+        }
+        try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(app,
+                "${app.packageName}.fileprovider", apk)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = PatchedApkExport.mimeType(apk)
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = android.content.ClipData.newRawUri(apk.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            emit(PatcherEffect.ShareApk(Intent.createChooser(send,
+                app.getString(dev.moduled.manager.R.string.patcher_share_apk))))
+        } catch (_: IllegalArgumentException) {
+            apkExportUnavailable()
+        } catch (_: SecurityException) {
+            apkExportUnavailable()
+        }
+    }
+
+    fun apkExportUnavailable() {
+        pendingApkExport = null
+        val message = app.getString(dev.moduled.manager.R.string.patcher_export_unavailable)
+        appendLog(message)
+        emit(PatcherEffect.Toast(message))
     }
 
     fun dismissUnknownSources() {
@@ -365,37 +589,6 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
         update { it.copy(installError = null) }
     }
 
-    fun dismissBundledError() {
-        update { it.copy(bundledError = null) }
-    }
-
-    fun acceptRegionModule() {
-        val asset = state.value.regionAsset ?: return
-        update { it.copy(regionAsset = null) }
-        executors.background {
-            val installed = BundledModules.install(app, app, asset)
-            onMain {
-                if (!installed.isOk()) {
-                    update {
-                        it.copy(bundledError = PatcherError(
-                            app.getString(dev.moduled.manager.R.string.state_error),
-                            PatcherDiagnostics.redactSensitiveDetail(
-                                "${installed.errorCode()}: ${installed.errorMessage()}"
-                            )
-                        ))
-                    }
-                } else {
-                    emit(PatcherEffect.Toast(app.getString(
-                        dev.moduled.manager.R.string.modules_install_bundled)))
-                }
-            }
-        }
-    }
-
-    fun dismissRegionModule() {
-        update { it.copy(regionAsset = null) }
-    }
-
     fun setErrorDetailsExpanded(expanded: Boolean) {
         update { it.copy(errorDetailsExpanded = expanded) }
     }
@@ -405,10 +598,13 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
+        downloadToken.set(true)
+        finishForegroundTask(app.getString(dev.moduled.manager.R.string.patcher_task_interrupted))
         cleared = true
         signingGeneration++
         apkGeneration++
         patchGeneration++
+        clearSelectedInput()
         clearPendingPasswords()
         try {
             app.unregisterReceiver(installReceiver)
@@ -421,6 +617,14 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
 
     private fun preparePayload() {
         executors.background {
+            // A process killed mid-download cannot run finally; discard its private input files on the next session.
+            File(app.storageRoot(), "patcher-input").listFiles()?.filter {
+                it.isFile && it.lastModified() < sessionStartedAt &&
+                    (it.name.startsWith("input-") || it.name.startsWith("tiktok-"))
+            }?.forEach { it.delete() }
+            File(app.storageRoot(), "patcher-input").listFiles()?.filter {
+                it.isDirectory && it.name.startsWith("apkset-") && it.lastModified() < sessionStartedAt
+            }?.forEach { it.deleteRecursively() }
             val dir = File(app.storageRoot(), "payload")
             val dex = File(dir, "runtime-classes.dex")
             val ok = copyAsset("tmoduled/runtime-classes.dex", dex)
@@ -534,68 +738,95 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun installThroughSession(apk: File) {
-        update { it.copy(progress = PatcherProgress.indeterminate(
+        val expectedHash = state.value.outcome?.sha256
+        update { it.copy(busy = true, progress = PatcherProgress.indeterminate(
             app.getString(dev.moduled.manager.R.string.patcher_install_copying))) }
-        val size = apk.length()
         executors.background {
             var failure: String? = null
+            var sessionId: Int? = null
+            var committed = false
+            var verifiedForInstall = false
+            var input: ApkSet? = null
+            val installer = app.packageManager.packageInstaller
             try {
-                val installer = app.packageManager.packageInstaller
+                val actualHash = FileInputStream(apk).use {
+                    dev.moduled.core.Hashing.sha256Hex(it, Limits.MAX_APK_SET_FILE_BYTES)
+                }
+                if (expectedHash != null && actualHash != expectedHash) throw IOException("Patched output changed after verification")
+                val prepared = ApkSet.open(apk, File(app.cacheDir, "patcher-install"))
+                if (!prepared.isOk) throw IOException(prepared.errorMessage())
+                input = prepared.value()
+                input.members.forEach { ApkSet.signerFingerprints(it.file) }
+                verifiedForInstall = true
+                val size = input.members.sumOf { it.sizeBytes }
                 val params = android.content.pm.PackageInstaller.SessionParams(
                     android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL
                 )
                 params.setSize(size)
-                val sessionId = installer.createSession(params)
+                params.setAppPackageName(input.base.packageId)
+                val id = installer.createSession(params).also { sessionId = it }
                 val result = Intent(REQUEST_INSTALL_RESULT).setPackage(app.packageName)
                 var flags = PendingIntent.FLAG_UPDATE_CURRENT
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) flags = flags or PendingIntent.FLAG_MUTABLE
-                val pending = PendingIntent.getBroadcast(app, sessionId, result, flags)
-                val session = installer.openSession(sessionId)
+                val pending = PendingIntent.getBroadcast(app, id, result, flags)
+                val session = installer.openSession(id)
                 try {
-                    session.openWrite("base.apk", 0, size).use { output ->
-                        FileInputStream(apk).use { input ->
+                    var copied = 0L
+                    var displayedPercent = -1
+                    for ((index, member) in input.members.withIndex()) {
+                      val name = if (index == 0) "base.apk" else "split-$index.apk"
+                      val digest = java.security.MessageDigest.getInstance("SHA-256")
+                      session.openWrite(name, 0, member.sizeBytes).use { output ->
+                        FileInputStream(member.file).use { source ->
                             val buffer = ByteArray(256 * 1024)
-                            var copied = 0L
-                            var loggedPercent = 0
-                            var displayedPercent = -1
+                            var memberBytes = 0L
                             while (true) {
-                                val read = input.read(buffer)
+                                val read = source.read(buffer)
                                 if (read <= 0) break
+                                memberBytes += read
+                                if (memberBytes > member.sizeBytes) throw IOException("APK size changed during installation")
+                                digest.update(buffer, 0, read)
                                 output.write(buffer, 0, read)
                                 copied += read
                                 val percent = (100L * copied / maxOf(1L, size)).toInt()
                                 if (percent != displayedPercent) {
                                     displayedPercent = percent
-                                    onMain { updateProgress(percent, "Sending APK to installer") }
-                                }
-                                if (percent / 25 > loggedPercent) {
-                                    loggedPercent = percent / 25
-                                    onMain {
-                                        appendLog(app.getString(
-                                            dev.moduled.manager.R.string.patcher_install_copying_progress,
-                                            percent))
-                                    }
+                                    onMain { updateProgress(percent, app.getString(dev.moduled.manager.R.string.patcher_install_copying)) }
                                 }
                             }
+                            val hash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                            if (memberBytes != member.sizeBytes || hash != member.sha256) throw IOException("APK changed during installation")
                             output.flush()
                             session.fsync(output)
                         }
+                      }
                     }
-                    onMain { setProgressIndeterminate("Waiting for the installer…") }
+                    onMain { setProgressIndeterminate(app.getString(dev.moduled.manager.R.string.patcher_stage_waiting_installer)) }
                     session.commit(pending.intentSender)
+                    committed = true
                 } finally {
                     session.close()
                 }
             } catch (error: Exception) {
                 failure = error.javaClass.simpleName +
                     (error.message?.let { ": $it" } ?: "")
+            } finally {
+                input?.close()
+                if (!committed) sessionId?.let { runCatching { installer.abandonSession(it) } }
+                onMain { update { it.copy(busy = false) } }
             }
             val error = failure ?: return@background
             onMain {
                 appendLog(app.getString(
                     dev.moduled.manager.R.string.patcher_install_session_failed,
                     PatcherDiagnostics.redactSensitiveDetail(error)))
-                installThroughIntent(apk)
+                if (verifiedForInstall && !apk.name.endsWith(".apks")) installThroughIntent(apk)
+                else {
+                    failProgress(app.getString(dev.moduled.manager.R.string.patcher_install_failed_title))
+                    update { it.copy(installError = PatcherError(
+                        app.getString(dev.moduled.manager.R.string.patcher_install_failed_title),
+                        PatcherDiagnostics.redactSensitiveDetail(error))) }
+                }
             }
         }
     }
@@ -609,7 +840,7 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
                 uri, "application/vnd.android.package-archive"
             ).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             emit(PatcherEffect.StartActivity(intent))
-            update { it.copy(progress = PatcherProgress.complete("APK opened in system installer")) }
+            update { it.copy(progress = PatcherProgress.complete(app.getString(dev.moduled.manager.R.string.patcher_stage_opened_installer))) }
         } catch (_: IllegalArgumentException) {
             failProgress(app.getString(dev.moduled.manager.R.string.patcher_installer_missing))
             emit(PatcherEffect.Toast(app.getString(dev.moduled.manager.R.string.patcher_installer_missing)))
@@ -624,7 +855,7 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
         val message = intent.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE)
         when (status) {
             android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                setProgressIndeterminate("Confirm installation in the system dialog…")
+                setProgressIndeterminate(app.getString(dev.moduled.manager.R.string.patcher_stage_confirm_install))
                 val raw: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                 } else {
@@ -689,9 +920,31 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun offerBundledRegionModule() {
-        val region = BundledModules.list(app).firstOrNull { it.contains("region") } ?: return
-        update { it.copy(regionAsset = region) }
+    private fun restorePreviousApk() {
+        val generation = apkGeneration
+        executors.background {
+            try {
+                val previous = PatchedApkExport.findPrevious(
+                    File(app.storageRoot(), "last-patch-report.txt"), listOfNotNull(
+                        File(Environment.getExternalStorageDirectory(), "tmoduled"),
+                        app.getExternalFilesDir("tmoduled"), File(app.storageRoot(), "out")
+                    )
+                ) ?: return@background
+                val hash = FileInputStream(previous).use {
+                    dev.moduled.core.Hashing.sha256Hex(it, Limits.MAX_APK_SET_FILE_BYTES)
+                }
+                val outcome = PatchOutcome.builder().output(previous).sizeBytes(previous.length())
+                    .sha256(hash).build()
+                onMainIfCurrent({ generation == apkGeneration && state.value.analysis == null &&
+                    state.value.outcome == null && !state.value.busy }) {
+                    update { it.copy(outcome = outcome, restoredApk = true) }
+                }
+            } catch (_: IOException) {
+                // Missing, removed or unreadable previous results do not block a new patch.
+            } catch (_: SecurityException) {
+                // Shared storage may be unavailable; the user can still select a new input.
+            }
+        }
     }
 
     private fun saveLastPatchReport(outcome: PatchOutcome) {
@@ -709,20 +962,24 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
         val technical = if (code.isNullOrEmpty()) detail.orEmpty()
         else code + if (detail.isNullOrEmpty()) "" else ": $detail"
         val safe = PatcherDiagnostics.redactSensitiveDetail(technical)
+        finishForegroundTask(summary)
         appendLog("ERROR: $safe")
         update {
             it.copy(
                 error = PatcherError(summary, safe),
                 outcome = null,
                 progress = if (it.progress.active) it.progress.failed(
-                    if (it.progress.indeterminate) {
+                    if (code == "MIRROR_DOWNLOAD") {
+                        app.getString(dev.moduled.manager.R.string.patcher_mirror_stopped)
+                    } else if (it.progress.indeterminate) {
                         app.getString(dev.moduled.manager.R.string.patcher_failed)
                     } else {
                         app.getString(dev.moduled.manager.R.string.patcher_stopped_at,
                             it.progress.value)
                     }
                 ) else it.progress.copy(visible = false),
-                busy = false
+                busy = false,
+                downloadingApk = false
             )
         }
     }
@@ -732,6 +989,8 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun localizedErrorSummary(code: String?): String = when {
+        code == "MIRROR_DOWNLOAD" -> app.getString(dev.moduled.manager.R.string.patcher_mirror_failed)
+        code == "BACKGROUND_TASK" -> app.getString(dev.moduled.manager.R.string.patcher_task_interrupted)
         code == "APK_CHANGED" -> app.getString(dev.moduled.manager.R.string.patcher_error_apk_changed)
         code == "APK_ENTRY_CORRUPT" -> app.getString(dev.moduled.manager.R.string.patcher_error_apk_corrupt)
         code == "APK_ENTRY_UNREADABLE" || code == "APK_UNSUPPORTED_COMPRESSION" ->
@@ -747,6 +1006,19 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
         else -> app.getString(dev.moduled.manager.R.string.patcher_error_generic)
     }
 
+    private fun localizedPatchStage(stage: String): String = when (stage) {
+        "Checking input APK" -> app.getString(dev.moduled.manager.R.string.patcher_stage_checking)
+        "Packing APK" -> app.getString(dev.moduled.manager.R.string.patcher_stage_packing)
+        "Signing APK" -> app.getString(dev.moduled.manager.R.string.patcher_stage_signing)
+        "Verifying signature and structure" -> app.getString(dev.moduled.manager.R.string.patcher_stage_verifying)
+        "Publishing result" -> app.getString(dev.moduled.manager.R.string.patcher_stage_publishing)
+        "Signing bundle splits" -> app.getString(dev.moduled.manager.R.string.patcher_stage_splits)
+        "Packing APK set" -> app.getString(dev.moduled.manager.R.string.patcher_stage_apkset)
+        "Done" -> app.getString(dev.moduled.manager.R.string.patcher_stage_done)
+        else -> if (stage.startsWith("Packing entries: ")) app.getString(
+            dev.moduled.manager.R.string.patcher_stage_entries, stage.removePrefix("Packing entries: ")) else stage
+    }
+
     private fun profileFor(analysis: ApkAnalysis): CompatibilityProfile {
         val abis = selectedAbis(analysis)
         val abiName = AbiSupport.name(abis[0])
@@ -756,15 +1028,16 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
             .abiName(abiName)
             .baseApkOnly(true)
             .note("Profile created from analysis of the selected APK")
-            .supportedAbis(*abis.toTypedArray())
+            .supportedAbis(*(if (analysis.abis.isEmpty()) emptyArray() else abis.toTypedArray()))
             .build()
     }
 
     private fun selectedAbis(analysis: ApkAnalysis): List<Int> {
         val abis = mutableListOf<Int>()
-        if (analysis.abis.contains("arm64-v8a")) abis += AbiSupport.ARM64_V8A
-        if (analysis.abis.contains("armeabi-v7a")) abis += AbiSupport.ARMEABI_V7A
-        if (analysis.abis.contains("x86_64")) abis += AbiSupport.X86_64
+        val architectures = selectedSet?.abis ?: analysis.abis
+        if (architectures.contains("arm64-v8a")) abis += AbiSupport.ARM64_V8A
+        if (architectures.contains("armeabi-v7a")) abis += AbiSupport.ARMEABI_V7A
+        if (architectures.contains("x86_64")) abis += AbiSupport.X86_64
         if (abis.isEmpty()) abis += AbiSupport.ARM64_V8A
         return abis
     }
@@ -841,6 +1114,7 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
         lastStage = ""
         update { it.copy(progress = PatcherProgress.indeterminate(stage)) }
         recordProgressStage(stage)
+        PatcherTaskService.progress(foregroundTask, stage)
     }
 
     private fun updateProgress(percent: Int, stage: String) {
@@ -849,6 +1123,7 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
             value = percent.coerceIn(0, 100), stage = stage, error = false
         )) }
         recordProgressStage(stage)
+        PatcherTaskService.progress(foregroundTask, stage, percent)
     }
 
     private fun recordProgressStage(stage: String) {
@@ -857,6 +1132,28 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
             lastStage = key
             appendLog(stage)
         }
+    }
+
+    private fun startForegroundTask(title: String, cancel: (() -> Unit)? = null,
+                                    interrupted: (() -> Unit)? = null, start: () -> Unit) {
+        try {
+            foregroundTask = PatcherTaskService.submit(app, title, interrupted = interrupted ?: {
+                downloadToken.set(true)
+                apkGeneration++
+                patchGeneration++
+                fail("BACKGROUND_TASK", null)
+            }, cancel = cancel, start = {
+                val progress = state.value.progress
+                PatcherTaskService.progress(foregroundTask, progress.stage,
+                    if (progress.indeterminate) null else progress.value)
+                start()
+            })
+        } catch (error: RuntimeException) { fail("BACKGROUND_TASK", error.message) }
+    }
+
+    private fun finishForegroundTask(message: String, notify: Boolean = true) {
+        PatcherTaskService.finish(foregroundTask, message, notify)
+        foregroundTask = null
     }
 
     private fun appendLog(message: String) {
@@ -885,13 +1182,16 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
 
 data class PatcherUiState(
     val analysis: ApkAnalysis? = null,
+    val splitCount: Int = 0,
     val outcome: PatchOutcome? = null,
+    val restoredApk: Boolean = false,
     val error: PatcherError? = null,
     val errorDetailsExpanded: Boolean = false,
     val payloadReady: Boolean = false,
     val payloadChecked: Boolean = false,
     val signing: SigningUiState = SigningUiState.LOADING,
     val busy: Boolean = false,
+    val downloadingApk: Boolean = false,
     val progress: PatcherProgress = PatcherProgress(),
     val log: List<String> = emptyList(),
     val logExpanded: Boolean = false,
@@ -900,8 +1200,6 @@ data class PatcherUiState(
     val unknownSourcesHint: Boolean = false,
     val allFilesHint: Boolean = false,
     val installError: PatcherError? = null,
-    val bundledError: PatcherError? = null,
-    val regionAsset: String? = null
 )
 
 data class PatcherError(val summary: String, val technical: String)
@@ -929,6 +1227,8 @@ data class PatcherProgress(
 sealed interface PatcherEffect {
     data class Toast(val message: String) : PatcherEffect
     data class StartActivity(val intent: Intent) : PatcherEffect
+    data class SaveApk(val name: String) : PatcherEffect
+    data class ShareApk(val intent: Intent) : PatcherEffect
     data class OpenSettings(
         val primary: Intent,
         val fallback: Intent?,

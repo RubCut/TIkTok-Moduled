@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_index_note">Виберіть розділ. Зміни зберігаються одразу.</string>
+    <string name="settings_section_appearance">Оформлення та мова</string>
+    <string name="settings_section_appearance_summary">Тема, чорне тло OLED і мова інтерфейсу</string>
+    <string name="settings_section_behavior">Запуск і робота</string>
+    <string name="settings_section_behavior_summary">Початковий екран і перезапуск TikTok після застосування змін</string>
+    <string name="settings_section_updates">Оновлення</string>
+    <string name="settings_section_updates_summary">Оновлення менеджера й автоматичне оновлення каталогу</string>
+    <string name="settings_section_notifications_summary">Дозвіл Android і сповіщення про модулі та TikTok</string>
+    <string name="settings_section_logs">Журнали та діагностика</string>
+    <string name="settings_section_logs_summary">Журнали роботи, звіти про помилки, копіювання й експорт</string>
+    <string name="settings_section_access">Доступ і дозволи</string>
+    <string name="settings_section_access_summary">Можливості модулів, дозволи TikTok і зміни APK</string>
+    <string name="settings_manager_version">TModules · версія %1$s</string>
+    <string name="settings_theme_system_description">Світла або темна тема відповідно до налаштувань пристрою.</string>
+    <string name="settings_theme_light_description">Завжди використовувати світле тло.</string>
+    <string name="settings_theme_dark_description">Завжди використовувати темну палітру Material.</string>
+    <string name="settings_theme_oled_description">Повністю чорне тло й рожеві акценти TikTok.</string>
+    <string name="settings_theme_dynamic_description">Кольори шпалер на Android 12 і новіших. На старіших версіях — стандартна палітра.</string>
+    <string name="settings_manager_updates">Менеджер</string>
+    <string name="settings_manual_updates_description">Відкрити екран оновлень: перевірити випуски, прочитати зміни й вибрати завантаження.</string>
+    <string name="settings_updates_independent_note">Сповіщення про оновлення модулів і TikTok налаштовуються окремо в розділі «Сповіщення». Вимкнення перевірок менеджера їх не вимикає. Оновлення каталогу змінює лише список, а не встановлює модулі.</string>
+    <string name="settings_notification_permission">Системний дозвіл</string>
+    <string name="settings_notification_permission_description">Дозвольте сповіщення в Android, щоб бачити перебіг завантаження й патча, а також вибрані сповіщення про оновлення. Там само можна налаштувати кожну категорію окремо.</string>
+    <string name="settings_notifications_enabled">Сповіщення дозволено в Android. Окремі категорії все ще можуть бути вимкнені.</string>
+    <string name="settings_update_alerts">Сповіщення про оновлення</string>
+    <string name="settings_diagnostics_description">Переглянути стан моста й runtime, скопіювати або експортувати останній звіт про помилку чи журнал runtime. Надсилання — лише вибраною вами дією.</string>
+    <string name="settings_log_privacy_unavailable">Поки недоступно: вибір рівня ще не підключено до запису журналів. Збережене значення залишається, але не змінює деталізацію й не приховує дані.</string>
+    <string name="settings_reports">Звіти про помилки</string>
+    <string name="settings_auto_copy_unavailable">Поки недоступно: автоматичне копіювання звітів ще не реалізовано. Збережене значення залишається. Для ручного надсилання скористайтеся копіюванням або експортом у діагностиці.</string>
+</resources>

@@ -3,23 +3,16 @@ package dev.moduled.manager.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.moduled.core.CatalogIndex
-import dev.moduled.core.JsonWriter
-import dev.moduled.core.RemoteDescriptor
-import dev.moduled.core.Result
 import dev.moduled.manager.TModulesApplication
+import dev.moduled.manager.R
 import dev.moduled.manager.repo.CatalogClient
 import dev.moduled.manager.repo.OfficialRepository
 import dev.moduled.manager.repo.UrlFetcher
 import dev.moduled.manager.repo.HttpFetcher
-import dev.moduled.manager.storage.InstallOutcome
 import dev.moduled.manager.storage.InstallRequest
-import dev.moduled.manager.storage.ModuleRecord
 import dev.moduled.manager.storage.ModuleStore
 import dev.moduled.manager.storage.RepositoryStore
-import dev.moduled.manager.storage.SettingsStore
 import dev.moduled.ui.Formatters
-import java.io.File
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,7 +39,16 @@ data class CatalogItemUi(
     val name: String,
     val description: String,
     val sources: List<CatalogSourceChoice>,
-    val installed: Boolean
+    val installed: Boolean,
+    val summary: String = "",
+    val category: String = "other",
+    val authorName: String = "",
+    val status: String = "listed",
+    val tags: List<String> = emptyList(),
+    val updatedAt: String = "",
+    val version: String = "",
+    val sourceUrl: String = "",
+    val testingAndLimitations: String = "",
 )
 
 data class CatalogInstallPrompt(
@@ -61,6 +63,12 @@ data class CatalogUiState(
     val sources: List<CatalogSourceUi> = emptyList(),
     val notes: List<String> = emptyList(),
     val query: String = "",
+    val filters: CatalogFilters = CatalogFilters(),
+    val sort: CatalogSort = CatalogSort.UPDATED,
+    val categories: List<CatalogFacet> = emptyList(),
+    val authors: List<CatalogFacet> = emptyList(),
+    val statuses: List<CatalogFacet> = emptyList(),
+    val totalCount: Int = 0,
     val busy: Boolean = false,
     val refreshing: Boolean = false,
     val busyLabel: String = "",
@@ -72,7 +80,8 @@ data class CatalogUiState(
 
 private data class CatalogSourceEntry(
     val source: RepositoryStore.Source,
-    val entry: CatalogIndex.Entry
+    val entry: CatalogIndex.Entry,
+    val category: String,
 )
 
 /** Repository/cache/install state for the catalog embedded in Modules. */
@@ -92,6 +101,10 @@ class CatalogViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMo
     private var pendingChoice: CatalogSourceEntry? = null
 
     fun attach(application: TModulesApplication) {
+        if (app == null) {
+            val stored = application.getSharedPreferences("catalog-browser", 0).getString("sort", null)
+            _state.value = _state.value.copy(sort = CatalogSort.entries.firstOrNull { it.name == stored } ?: CatalogSort.UPDATED)
+        }
         app = application
         loadLocalState(refreshAfterLoad = application.settings().autoRefreshCatalog())
     }
@@ -101,23 +114,39 @@ class CatalogViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMo
         render()
     }
 
+    fun setFilters(filters: CatalogFilters) {
+        _state.value = _state.value.copy(filters = filters)
+        render()
+    }
+
+    fun clearFilters() {
+        _state.value = _state.value.copy(query = "", filters = CatalogFilters())
+        render()
+    }
+
+    fun setSort(sort: CatalogSort) {
+        app?.getSharedPreferences("catalog-browser", 0)?.edit()?.putString("sort", sort.name)?.apply()
+        _state.value = _state.value.copy(sort = sort)
+        render()
+    }
+
     fun clearNotice() {
         _state.value = _state.value.copy(notice = null, error = null)
     }
 
     fun cancel() {
         operation.set(true)
-        _state.value = _state.value.copy(notice = "Operation cancelled", busy = false, refreshing = false, busyLabel = "")
+        _state.value = _state.value.copy(notice = app?.getString(R.string.catalog_cancelled), busy = false, refreshing = false, busyLabel = "")
     }
 
     fun refreshSources() {
         val application = app ?: return
         if (_state.value.busy) {
-            _state.value = _state.value.copy(notice = "Wait for the current operation to finish")
+            _state.value = _state.value.copy(notice = application.getString(R.string.catalog_busy))
             return
         }
         val token = beginOperation()
-        _state.value = _state.value.copy(busy = true, refreshing = true, busyLabel = "Refreshing sources…", notice = null, error = null)
+        _state.value = _state.value.copy(busy = true, refreshing = true, busyLabel = application.getString(R.string.catalog_refreshing), notice = null, error = null)
         viewModelScope.launch(Dispatchers.IO) {
             var success = 0
             var problem: String? = null
@@ -128,11 +157,15 @@ class CatalogViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMo
                     if (!source.enabled || token.get()) return@forEach
                     val result = client.fetchCatalog(source.url, token)
                     if (token.get()) return@forEach
+                    // A source may be disabled/deleted while its request is in flight.
+                    val current = RepositoryStore(application.repositoryRoot())
+                    if (current.sources().none { it.url == source.url && it.enabled }) return@forEach
                     if (result.isOk()) {
-                        store.cacheCatalog(source.url, catalogToMap(result.value()))
-                        success++
+                        val saved = current.cacheCatalog(source.url, result.value().toJsonBytes())
+                        if (saved.isOk()) success++
+                        else { current.recordError(source.url, saved.errorMessage()); problem = saved.errorCode() }
                     } else {
-                        store.recordError(source.url, "${result.errorCode()}: ${result.errorMessage()}")
+                        current.recordError(source.url, "${result.errorCode()}: ${result.errorMessage()}")
                         if (problem == null) problem = result.errorCode()
                     }
                 }
@@ -144,8 +177,8 @@ class CatalogViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMo
                 _state.value = _state.value.copy(
                     busy = false, refreshing = false, busyLabel = "",
                     notice = when {
-                        token.get() -> "Operation cancelled"
-                        success == 0 && problem != null -> "Sources unavailable: showing the last valid cache"
+                        token.get() -> application.getString(R.string.catalog_cancelled)
+                        success == 0 && problem != null -> application.getString(R.string.catalog_refresh_failed)
                         else -> null
                     },
                     error = null
@@ -165,11 +198,12 @@ class CatalogViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMo
     }
 
     fun confirmPendingInstall() {
+        val application = app ?: return
         val download = pendingDownload ?: return
         val choice = pendingChoice ?: return
         val prompt = _state.value.installPrompt ?: return
         val token = operation
-        _state.value = _state.value.copy(busy = true, busyLabel = "Installing ${prompt.moduleId}…")
+        _state.value = _state.value.copy(busy = true, busyLabel = application.getString(R.string.catalog_installing_module, prompt.moduleId))
         viewModelScope.launch(Dispatchers.IO) {
             installDownloaded(
                 download,
@@ -205,7 +239,7 @@ class CatalogViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMo
             val result = RepositoryStore(application.repositoryRoot()).removeSource(source.url)
             withContext(Dispatchers.Main.immediate) {
                 _state.value = _state.value.copy(
-                    notice = if (result.isOk()) "Source removed" else null,
+                    notice = if (result.isOk()) application.getString(R.string.catalog_source_removed) else null,
                     error = if (result.isOk()) null else result.errorMessage()
                 )
                 loadLocalState()
@@ -219,7 +253,7 @@ class CatalogViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMo
             val result = RepositoryStore(application.repositoryRoot()).addSource(url.trim(), url.trim())
             withContext(Dispatchers.Main.immediate) {
                 _state.value = _state.value.copy(
-                    notice = if (result.isOk()) "Source added" else null,
+                    notice = if (result.isOk()) application.getString(R.string.catalog_source_added) else null,
                     error = if (result.isOk()) null else "${result.errorCode()}: ${result.errorMessage()}"
                 )
                 loadLocalState()
@@ -230,7 +264,7 @@ class CatalogViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMo
     private fun download(itemId: String, choice: CatalogSourceChoice) {
         val application = app ?: return
         val token = beginOperation()
-        _state.value = _state.value.copy(busy = true, busyLabel = "Downloading $itemId…", error = null)
+        _state.value = _state.value.copy(busy = true, busyLabel = application.getString(R.string.catalog_downloading_module, itemId), error = null)
         viewModelScope.launch(Dispatchers.IO) {
             val sourceEntry = merged[itemId]?.firstOrNull {
                 it.source.url == choice.source.url && it.entry.manifestUrl == choice.manifestUrl
@@ -288,8 +322,8 @@ class CatalogViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMo
                 pendingChoice = null
                 _state.value = _state.value.copy(
                     busy = false, busyLabel = "", installPrompt = null,
-                    notice = if (result.value().record.state.enabled) "Module updated; remains enabled"
-                        else "Module installed and disabled", error = null
+                    notice = application.getString(if (result.value().record.state.enabled) R.string.modules_updated_enabled
+                        else R.string.modules_new_installed_disabled), error = null
                 )
                 loadLocalState()
             } else if (result.errorCode() == "INSTALL_REQUIRES_CONFIRMATION" ||
@@ -347,20 +381,21 @@ class CatalogViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMo
                     if (source.enabled && cached.isOk()) {
                         cached.value().index.modules.forEach { entry ->
                             localMerged.getOrPut(entry.id) { mutableListOf() }
-                                .add(CatalogSourceEntry(source, entry))
+                                .add(CatalogSourceEntry(source, entry, CatalogCategories.key(entry.type, cached.value().index.categories)))
                         }
-                        localNotes += "$label — cached ${Formatters.humanAge(now - cached.value().updatedMs)}"
+                        localNotes += application.getString(R.string.catalog_source_cache, label,
+                            Formatters.humanAge(application, now - cached.value().updatedMs))
                     } else {
-                        localNotes += "$label — never refreshed"
+                        localNotes += application.getString(R.string.catalog_source_never, label)
                     }
                     if (source.lastError.isNotEmpty()) {
-                        localNotes += "Source error: ${source.lastError}"
+                        localNotes += application.getString(R.string.catalog_source_error, source.lastError)
                     }
                 }
                 val modules = ModuleStore(application.modulesRoot()).list()
                 if (modules.isOk()) modules.value().forEach { localInstalled += it.id() }
             } catch (t: Throwable) {
-                localNotes += "Could not read the local catalog: $t"
+                localNotes += application.getString(R.string.catalog_local_error) + ": $t"
             }
             withContext(Dispatchers.Main.immediate) {
                 merged.clear()
@@ -393,20 +428,13 @@ class CatalogViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMo
     }
 
     private fun render() {
-        val needle = _state.value.query.trim().lowercase(Locale.ROOT)
-        val next = merged.mapNotNull { (id, sources) ->
-            if (sources.isEmpty()) return@mapNotNull null
-            val first = sources.first().entry
-            val matches = needle.isEmpty() || sources.any {
-                contains(it.entry.id, needle) || contains(it.entry.name, needle) ||
-                    contains(it.entry.description, needle)
-            }
-            if (!matches) return@mapNotNull null
+        val candidates = merged.flatMap { (id, sources) -> sources.map { variant ->
+            val entry = variant.entry
             CatalogItemUi(
                 id = id,
-                name = first.name,
-                description = first.description ?: "",
-                sources = sources.map {
+                name = entry.name,
+                description = entry.description,
+                sources = listOf(variant).map {
                     CatalogSourceChoice(
                         CatalogSourceUi(
                             it.source.url,
@@ -418,26 +446,22 @@ class CatalogViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMo
                         it.entry.manifestUrl
                     )
                 },
-                installed = installed.contains(id)
+                installed = installed.contains(id),
+                summary = entry.summary,
+                category = variant.category,
+                authorName = entry.authorName,
+                status = entry.status,
+                tags = entry.tags,
+                updatedAt = entry.updatedAt,
+                version = entry.version,
+                sourceUrl = entry.sourceUrl,
+                testingAndLimitations = entry.testingAndLimitations,
             )
-        }.sortedWith(compareBy<CatalogItemUi> { it.installed }.thenBy { it.name.lowercase(Locale.ROOT) })
-        _state.value = _state.value.copy(items = next)
-    }
-
-    private fun contains(value: String?, needle: String) =
-        value?.lowercase(Locale.ROOT)?.contains(needle) == true
-
-    private fun catalogToMap(index: CatalogIndex): ByteArray {
-        val map = linkedMapOf<String, Any>("schemaVersion" to CatalogIndex.SCHEMA_VERSION, "name" to index.name)
-        map["modules"] = index.modules.map { entry ->
-            linkedMapOf<String, Any?>(
-                "id" to entry.id,
-                "name" to entry.name,
-                "description" to entry.description,
-                "manifestUrl" to entry.manifestUrl
-            )
-        }
-        return JsonWriter.writeValue(map).toByteArray(Charsets.UTF_8)
+        } }
+        val state = _state.value
+        val presentation = presentCatalog(candidates, state.query, state.filters, state.sort)
+        _state.value = state.copy(items = presentation.items, categories = presentation.categories,
+            authors = presentation.authors, statuses = presentation.statuses, totalCount = presentation.total)
     }
 
     override fun onCleared() {

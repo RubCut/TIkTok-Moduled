@@ -2,6 +2,7 @@ package dev.moduled.patcher;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -170,6 +171,46 @@ public class ZipRewriterTest {
     }
 
     // --- helpers -------------------------------------------------------------
+
+    @Test public void rejectsCorruptStoredEntryRatherThanSigningItsBytes() throws Exception {
+        rejectsCorruptEntry(ZipEntry.STORED);
+    }
+
+    @Test public void rejectsCorruptDeflatedEntryWithoutRecompressingIt() throws Exception {
+        rejectsCorruptEntry(ZipEntry.DEFLATED);
+    }
+
+    private void rejectsCorruptEntry(int method) throws Exception {
+        Map<String, byte[]> entries = new LinkedHashMap<>();
+        entries.put("first.txt", repeatedText(512));
+        entries.put("resources.arsc", patterned(4096));
+        File source = buildZip("corrupt-" + method + ".apk", entries, method);
+        byte[] bytes = Files.readAllBytes(source.toPath());
+        // Keep the deflate stream readable while making the advertised CRC wrong.
+        // Both directory and local header still agree: header-only checks miss this.
+        for (int p = 0; p + 46 < bytes.length; p++) {
+            boolean local = bytes[p] == 0x50 && bytes[p + 1] == 0x4b && bytes[p + 2] == 3 && bytes[p + 3] == 4;
+            boolean central = bytes[p] == 0x50 && bytes[p + 1] == 0x4b && bytes[p + 2] == 1 && bytes[p + 3] == 2;
+            if (!local && !central) continue;
+            int nameStart = p + (local ? 30 : 46);
+            int nameLengthOffset = p + (local ? 26 : 28);
+            int length = (bytes[nameLengthOffset] & 255) | (bytes[nameLengthOffset + 1] & 255) << 8;
+            if (nameStart + length <= bytes.length && "resources.arsc".equals(
+                    new String(bytes, nameStart, length, StandardCharsets.UTF_8))) bytes[p + (local ? 14 : 16)] ^= 0x40;
+        }
+        Files.write(source.toPath(), bytes);
+        Result<Void> result = ZipRewriter.rewrite(source, folder.newFile("rejected-" + method + ".apk"), copyAll());
+        assertFalse("Damaged entries must never be blindly copied", result.isOk());
+        assertTrue(result.errorMessage(), result.errorMessage().contains("resources.arsc"));
+    }
+
+    @Test public void firstEntryAtOffsetZeroHasAValidLocalHeader() throws Exception {
+        File source = buildZip("first.apk", Collections.singletonMap("AndroidManifest.xml", patterned(512)), ZipEntry.STORED);
+        Result<List<ZipRewriter.EntryLayout>> inspected = ZipRewriter.inspect(source);
+        assertTrue(inspected.errorMessage(), inspected.isOk());
+        assertEquals(0, inspected.value().get(0).localOffset);
+        assertTrue(inspected.value().get(0).dataOffset > 0);
+    }
 
     private ZipRewriter.Policy copyAll() {
         return new ZipRewriter.Policy() {

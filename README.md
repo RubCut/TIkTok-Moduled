@@ -41,7 +41,8 @@ The project is designed around three principles:
 
 ## ◈ Features
 
-- **Material 3 manager** with patcher, module storage, catalog, diagnostics and settings screens.
+- **Native Material 3 manager** with patcher, module storage, catalog, diagnostics and settings organized into six sections with explanations.
+- **English, Russian and Ukrainian**, a black OLED theme, and Google Sans / Google Sans Flex screen titles.
 - **APK analysis and planning** before any write operation.
 - **Runtime DEX injection** as the next `classesN.dex` entry, with duplicate/repatch checks.
 - **Host Application preserved** with bootstrap inserted after `attachBaseContext`.
@@ -50,7 +51,8 @@ The project is designed around three principles:
 - **Custom signing** through an imported JKS or PKCS#12 keystore, alias selection and in-memory passwords.
 - **APK Signature Scheme v1/v2/v3** signing followed by verification.
 - **Safe mode, crash reports, module snapshots and a manager ↔ runtime bridge**.
-- **Bundled sample and configurable region modules** for TikTok.
+- **Modules installed separately** from files or the official catalog; no module packages are bundled into the manager.
+- **APK and split APK bundles** with verification, patching, installation and export of the complete APK set.
 - **Per-module factory config files** applied on first install and restored with **Reset config**.
 - **Official catalog with author-hosted modules** updated hourly from approved `module.json` URLs.
 
@@ -77,6 +79,10 @@ Android SDK versions defined in [`build.gradle`](build.gradle). Then run:
 ```bash
 ./gradlew :manager:assembleDebug
 ```
+
+The source-built RubPine payload uses Android NDK `28.2.13676358` and CMake
+`3.22.1`, pinned in [`rubpine/build.gradle`](rubpine/build.gradle). CI installs
+both versions before building.
 
 The APK is written to:
 
@@ -114,7 +120,7 @@ logs or reports.
 # Manager and demo APKs
 ./gradlew ciAssembleDebug
 
-# Bundled module packages
+# Optional module packages
 ./gradlew :sample-module:packageModule \
   :region-module:packageModule \
   :inapp-manager:packageModule
@@ -159,7 +165,7 @@ the real APK test, total memory limits and the remaining device checks.
 | `module-api` | Stable author-facing module API (`apiVersion: 1`) |
 | `standalone-ui` | Shared Material 3 components |
 | `sample-module` | Minimal authoring example |
-| `region-module` | Bundled configurable region and telephony module |
+| `region-module` | Configurable region and telephony module |
 | `always-on-banner-module` | Standalone profile banner flags with reader discovery across updates |
 | `ad-block-module` | Standalone ad post/search-card filtering and splash ad flags ([details](docs/AD_BLOCK_MODULE.md)) |
 | `tiktok-you-badges-module` | Public TikTok You user badges with custom images and offline cache ([details](docs/TIKTOK_YOU_BADGES_MODULE.md)) |
@@ -181,8 +187,8 @@ the real APK test, total memory limits and the remaining device checks.
   for device checks for the release you install.
 - **Module formats:** Java/Kotlin DEX modules are ABI-independent. A module that
   includes its own native `.so` must provide a library for the device ABI.
-- **Input:** base APKs are supported; split APK workflows are intentionally
-  reported rather than silently guessed.
+- **Input:** APKs and supported split APK bundles are verified before patching;
+  all APKs in a set are signed with the same key. See [supported formats and limits](docs/APK_SETS.md).
 - **Target versions:** compatibility is analyzed from the selected APK. The
   project does not pretend that every TikTok release has the same internals.
 
@@ -204,6 +210,9 @@ place.
 
 ## Documentation
 
+- [`docs/MANAGER_SETTINGS.md`](docs/MANAGER_SETTINGS.md) — settings sections and behavior
+- [`docs/manager-updates.md`](docs/manager-updates.md) — manager updates and release procedure
+- [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md) — supported languages
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — components and data flows
 - [`docs/MODULE_AUTHORING.md`](docs/MODULE_AUTHORING.md) — module author guide
 - [`docs/REGION_MODULE.md`](docs/REGION_MODULE.md) — region module config and limits

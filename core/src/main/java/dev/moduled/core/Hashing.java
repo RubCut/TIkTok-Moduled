@@ -2,6 +2,8 @@ package dev.moduled.core;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
@@ -32,6 +34,13 @@ public final class Hashing {
             digest.update(buffer, 0, read);
         }
         return toHex(digest.digest());
+    }
+
+    /** Hashes a file without loading it into memory. */
+    public static String sha256Hex(Path path, long maxBytes) throws IOException {
+        try (InputStream in = Files.newInputStream(path)) {
+            return sha256Hex(in, maxBytes);
+        }
     }
 
     public static boolean isSha256Hex(String s) {

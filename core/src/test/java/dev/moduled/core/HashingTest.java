@@ -6,6 +6,8 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.Test;
 
 public class HashingTest {
@@ -28,6 +30,29 @@ public class HashingTest {
         byte[] data = "tiktok moduled".getBytes(StandardCharsets.UTF_8);
         assertEquals(Hashing.sha256Hex(data),
                 Hashing.sha256Hex(new ByteArrayInputStream(data), 1024));
+    }
+
+    @Test
+    public void sha256File_matchesArrayHashWithoutLoadingTheWholeFile() throws Exception {
+        byte[] data = "tiktok moduled file".getBytes(StandardCharsets.UTF_8);
+        Path file = Files.createTempFile("hashing-test", ".bin");
+        try {
+            Files.write(file, data);
+            assertEquals(Hashing.sha256Hex(data), Hashing.sha256Hex(file, data.length));
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    @Test(expected = java.io.IOException.class)
+    public void sha256File_rejectsOversizedFile() throws Exception {
+        Path file = Files.createTempFile("hashing-limit-test", ".bin");
+        try {
+            Files.write(file, new byte[10]);
+            Hashing.sha256Hex(file, 5);
+        } finally {
+            Files.deleteIfExists(file);
+        }
     }
 
     @Test(expected = java.io.IOException.class)

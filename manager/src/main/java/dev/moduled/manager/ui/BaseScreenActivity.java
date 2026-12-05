@@ -64,6 +64,7 @@ public abstract class BaseScreenActivity extends AppCompatActivity {
                     getOnBackPressedDispatcher().onBackPressed());
         }
         onCreateScreen(savedInstanceState);
+        ScreenTitleFonts.applyTo(toolbar);
         addBottomNavigation();
         applySystemInsets();
         animateEntry();

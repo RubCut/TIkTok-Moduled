@@ -26,14 +26,16 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import dev.moduled.manager.ui.ExpressiveButton as Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChipDefaults
+import dev.moduled.manager.ui.ExpressiveTonalButton as FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import dev.moduled.manager.ui.ExpressiveLinearProgressIndicator as LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -49,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -69,8 +73,6 @@ fun ModulesScreen(
     val application = context.applicationContext as TModulesApplication
     val model: ModulesViewModel = viewModel()
     val state by model.state.collectAsState()
-    var bundledNames by remember { mutableStateOf<List<String>>(emptyList()) }
-    var showBundled by remember { mutableStateOf(false) }
     var pendingTrust by remember { mutableStateOf<ModuleRecord?>(null) }
     var showDisableAll by remember { mutableStateOf(false) }
 
@@ -102,12 +104,16 @@ fun ModulesScreen(
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                colors = CardDefaults.cardColors(),
             ) {
                 Column(Modifier.padding(ModuledSpacing.card), verticalArrangement = Arrangement.spacedBy(ModuledSpacing.item)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         TonalIcon(Icons.Default.Extension, prominent = true)
-                        Text(stringResource(R.string.main_your_modules), style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            stringResource(R.string.main_your_modules),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleLarge,
+                        )
                     }
                     Text(
                         stringResource(R.string.modules_action_note),
@@ -119,35 +125,30 @@ fun ModulesScreen(
                             onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream")) },
                             enabled = !state.busy && !applying,
                         ) {
-                            Icon(Icons.Default.FolderOpen, null)
-                            Spacer(Modifier.width(8.dp))
+                            Icon(Icons.Default.FolderOpen, null, Modifier.size(ExpressiveActionDefaults.iconSize))
+                            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                             Text(stringResource(R.string.modules_install_file))
-                        }
-                        FilledTonalButton(
-                            onClick = {
-                                model.bundledNames {
-                                    bundledNames = it
-                                    showBundled = true
-                                }
-                            },
-                            enabled = !state.busy && !applying,
-                        ) {
-                            Icon(Icons.Default.Extension, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.modules_install_bundled))
                         }
                     }
                     ActionFlow {
-                        FilledTonalButton(onClick = onApplyChanges, enabled = !state.busy && !applying) {
-                            Icon(Icons.Default.Build, null)
-                            Spacer(Modifier.width(4.dp))
+                        FilledTonalButton(
+                            onClick = onApplyChanges,
+                            enabled = !state.busy && !applying,
+                        ) {
+                            Icon(Icons.Default.Build, null, Modifier.size(ExpressiveActionDefaults.iconSize))
+                            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                             Text(stringResource(if (applying) R.string.apply_in_progress else R.string.apply_changes))
                         }
                         TextButton(onClick = onOpenCatalog) { Text(stringResource(R.string.screen_catalog)) }
-                        TextButton(onClick = { showDisableAll = true }, enabled = !state.busy && !applying) {
-                            Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error)
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.modules_disable_all), color = MaterialTheme.colorScheme.error)
+                        TextButton(
+                            onClick = { showDisableAll = true },
+                            enabled = !state.busy && !applying,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            contentPadding = ButtonDefaults.TextButtonWithIconContentPadding,
+                        ) {
+                            Icon(Icons.Default.Delete, null, Modifier.size(ButtonDefaults.IconSize))
+                            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                            Text(stringResource(R.string.modules_disable_all))
                         }
                     }
                 }
@@ -168,7 +169,7 @@ fun ModulesScreen(
                         onClick = { model.setFilter(filter) },
                         label = { Text(stringResource(label)) },
                         leadingIcon = if (state.filter == filter) {
-                            { Icon(Icons.Default.Check, null, Modifier.size(18.dp)) }
+                            { Icon(Icons.Default.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
                         } else null,
                     )
                 }
@@ -195,22 +196,6 @@ fun ModulesScreen(
         }
     }
 
-    if (showBundled) {
-        AlertDialog(
-            onDismissRequest = { showBundled = false },
-            title = { Text(stringResource(R.string.modules_install_bundled)) },
-            text = {
-                if (bundledNames.isEmpty()) Text(stringResource(R.string.modules_bundled_none))
-                else Column { bundledNames.forEach { name ->
-                    TextButton(
-                        onClick = { showBundled = false; model.installBundled(name) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(name) }
-                } }
-            },
-            confirmButton = { TextButton(onClick = { showBundled = false }) { Text(stringResource(R.string.action_cancel)) } }
-        )
-    }
     pendingTrust?.let { record ->
         AlertDialog(
             onDismissRequest = { pendingTrust = null },
@@ -218,7 +203,7 @@ fun ModulesScreen(
             text = { Text(stringResource(dev.moduled.ui.R.string.moduled_warning_trusted_dex)) },
             dismissButton = { TextButton(onClick = { pendingTrust = null }) { Text(stringResource(R.string.action_cancel)) } },
             confirmButton = {
-                Button(onClick = {
+                TextButton(onClick = {
                     pendingTrust = null
                     model.setEnabled(record, true, trustConfirmed = true)
                 }) { Text(stringResource(R.string.modules_enable_confirm)) }
@@ -232,7 +217,10 @@ fun ModulesScreen(
             text = { Text(stringResource(R.string.modules_confirm_disable_all)) },
             dismissButton = { TextButton(onClick = { showDisableAll = false }) { Text(stringResource(R.string.action_cancel)) } },
             confirmButton = {
-                Button(onClick = { showDisableAll = false; model.disableAll() }) { Text(stringResource(R.string.action_ok)) }
+                TextButton(
+                    onClick = { showDisableAll = false; model.disableAll() },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text(stringResource(R.string.action_ok)) }
             }
         )
     }
@@ -247,7 +235,7 @@ fun ModulesScreen(
             },
             dismissButton = { TextButton(onClick = model::dismissPendingInstall) { Text(stringResource(R.string.action_cancel)) } },
             confirmButton = {
-                Button(onClick = model::confirmPendingInstall) {
+                TextButton(onClick = model::confirmPendingInstall) {
                     Text(stringResource(if (prompt.keyChanged) R.string.modules_trust_new_key else R.string.catalog_reinstall))
                 }
             }
@@ -264,12 +252,11 @@ private fun ModuleRow(
     onOpen: () -> Unit
 ) {
     val broken = record.dexSha256.isNullOrEmpty()
-    val bundledBadge = stringResource(R.string.modules_bundled_badge)
+    val toggleDescription = record.manifest.name
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = if (record.state.enabled) MaterialTheme.colorScheme.surfaceContainerHigh
-                else MaterialTheme.colorScheme.surfaceContainerLow,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
         ),
     ) {
         Column(Modifier.padding(ModuledSpacing.card), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -284,7 +271,6 @@ private fun ModuleRow(
                     Text(
                         buildString {
                             append(record.id()).append(" · ").append(record.manifest.version)
-                            if (record.state.bundled) append(" · ").append(bundledBadge)
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -296,6 +282,7 @@ private fun ModuleRow(
                     checked = record.state.enabled,
                     onCheckedChange = onToggle,
                     enabled = !busy,
+                    modifier = Modifier.semantics { contentDescription = toggleDescription },
                 )
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

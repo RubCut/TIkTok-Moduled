@@ -53,7 +53,8 @@ public final class CatalogClient {
         }
         byte[] data;
         try {
-            data = fetch(url, Limits.MAX_CATALOG_BYTES, legacyCancel, atomicCancel);
+            data = fetch(OfficialRepository.isOfficial(url) ? OfficialRepository.PRESENTATION_URL : url,
+                    Limits.MAX_CATALOG_BYTES, legacyCancel, atomicCancel);
         } catch (IOException e) {
             if (isCancelled(legacyCancel, atomicCancel)) {
                 return Result.fail("CATALOG_CANCELLED", "Catalog refresh cancelled");
@@ -152,7 +153,7 @@ public final class CatalogClient {
         }
         String actualHash;
         try {
-            actualHash = Hashing.sha256Hex(java.nio.file.Files.readAllBytes(target.toPath()));
+            actualHash = Hashing.sha256Hex(target.toPath(), Limits.MAX_DOWNLOAD_BYTES);
         } catch (IOException e) {
             return Result.fail("DOWNLOAD_UNREADABLE", "Could not read downloaded file: " + e.getMessage());
         }

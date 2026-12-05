@@ -1,7 +1,6 @@
 package dev.moduled.manager.ui
 
 import android.content.Intent
-import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,10 +13,12 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -29,7 +30,8 @@ data class UpdateUiState(
     val checked: Boolean = false,
     val release: UpdateClient.Release? = null,
     val downloaded: Boolean = false,
-    val showDialog: Boolean = false,
+    val openUpdater: Boolean = false,
+    val bytesDownloaded: Long = 0,
     val permissionRequired: Boolean = false,
     val error: String? = null,
 ) {
@@ -47,7 +49,7 @@ class UpdateViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMod
     private var apk: File? = null
     private var token = AtomicBoolean(false)
 
-    fun attach(application: TModulesApplication) {
+    fun attach(application: TModulesApplication, automaticChecks: Boolean = true) {
         if (app != null) return
         app = application
         val installed = application.packageManager.getPackageInfo(application.packageName, 0)
@@ -55,7 +57,7 @@ class UpdateViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMod
         mutableState.value = state.value.copy(installedVersion = installed.versionName.orEmpty())
         val lastCheck = preferences().getLong("lastSuccessfulCheck", 0)
         val elapsed = System.currentTimeMillis() - lastCheck
-        if (elapsed < 0 || elapsed >= 6 * 60 * 60 * 1000L) check(automatic = true)
+        if (automaticChecks && (elapsed < 0 || elapsed >= 6 * 60 * 60 * 1000L)) check(automatic = true)
     }
 
     private fun preferences() = requireNotNull(app).getSharedPreferences("manager-updates", 0)
@@ -77,11 +79,14 @@ class UpdateViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMod
                 }
                 mutableState.value = state.value.copy(
                     checking = false, checked = true, release = release,
-                    downloaded = apk != null, showDialog = release != null,
+                    downloaded = apk != null, openUpdater = automatic && release != null,
+                    permissionRequired = false,
                 )
-            } catch (error: IOException) {
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
                 if (!operation.get()) mutableState.value = state.value.copy(
-                    checking = false, error = if (automatic) null else error.message,
+                    checking = false, error = if (automatic) null else error.message ?: "Update check failed",
                 )
             }
         }
@@ -91,27 +96,34 @@ class UpdateViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMod
         val application = app ?: return
         val release = state.value.release ?: return
         if (state.value.busy) return
-        mutableState.value = state.value.copy(downloading = true, error = null)
+        mutableState.value = state.value.copy(downloading = true, bytesDownloaded = 0, error = null)
         val operation = AtomicBoolean(false).also { token.set(true); token = it }
         viewModelScope.launch {
             var downloaded: File? = null
             try {
-                downloaded = withContext(Dispatchers.IO) {
+                val verifiedDownload = withContext(Dispatchers.IO) {
                     UpdateClient(fetcher).download(
                         release, File(application.cacheDir, "updates"), operation,
-                    ).also {
-                        try { UpdateApkVerifier.verify(application, it, release) }
-                        catch (error: IOException) { it.delete(); throw error }
-                    }
+                    ) { bytes ->
+                        mutableState.update { current ->
+                            if (operation.get() || operation !== token) current else current.copy(bytesDownloaded = bytes)
+                        }
+                    }.also { downloaded = it }
                 }
-                if (operation.get()) { downloaded.delete(); return@launch }
+                if (operation.get()) return@launch
+                mutableState.value = state.value.copy(downloading = false, verifying = true)
+                withContext(Dispatchers.IO) { UpdateApkVerifier.verify(application, verifiedDownload, release) }
+                if (operation.get()) return@launch
                 apk?.delete()
-                apk = downloaded
-                mutableState.value = state.value.copy(downloading = false, downloaded = true)
+                apk = verifiedDownload
+                mutableState.value = state.value.copy(downloading = false, verifying = false, downloaded = true)
                 install()
-            } catch (error: IOException) {
-                downloaded?.delete()
-                if (!operation.get()) mutableState.value = state.value.copy(downloading = false, error = error.message)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (!operation.get()) mutableState.value = state.value.copy(downloading = false, verifying = false, error = error.message ?: "Update download failed")
+            } finally {
+                if (downloaded !== apk) downloaded?.delete()
             }
         }
     }
@@ -133,6 +145,8 @@ class UpdateViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMod
                 installIntents.send(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
                 mutableState.value = state.value.copy(verifying = false)
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: IOException) {
                 file.delete()
                 apk = null
@@ -151,10 +165,14 @@ class UpdateViewModel(private val fetcher: HttpFetcher = UrlFetcher()) : ViewMod
         mutableState.value = state.value.copy(permissionRequired = false)
     }
 
-    fun dismiss() {
+    fun acknowledgeAvailable() {
+        mutableState.value = state.value.copy(openUpdater = false)
+    }
+
+    fun cancel() {
         if (state.value.verifying) return
         token.set(true)
-        mutableState.value = state.value.copy(showDialog = false, permissionRequired = false, downloading = false)
+        mutableState.value = state.value.copy(checking = false, permissionRequired = false, downloading = false, bytesDownloaded = 0)
     }
 
     override fun onCleared() {

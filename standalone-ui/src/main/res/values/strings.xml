@@ -18,4 +18,11 @@
     <string name="moduled_restart_required">Applies after an app restart</string>
     <string name="moduled_copied_to_clipboard">Copied to clipboard</string>
     <string name="moduled_clipboard_unavailable">Clipboard unavailable. Export to a file instead.</string>
+    <string name="moduled_time_unknown">unknown</string>
+    <string name="moduled_time_now">just now</string>
+    <string name="moduled_time_seconds">%1$d s ago</string>
+    <string name="moduled_time_minutes">%1$d min ago</string>
+    <string name="moduled_time_hours">%1$d h ago</string>
+    <string name="moduled_time_days">%1$d d ago</string>
+    <string name="moduled_size_with_bytes">%1$s (%2$d bytes)</string>
 </resources>
