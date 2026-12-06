@@ -15,6 +15,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,7 +65,10 @@ class ModulesViewModel : ViewModel() {
             refreshAgain = true
             return
         }
-        _state.value = _state.value.copy(loading = true, error = null)
+        // A refresh changes only the list. Operation errors (install, enable,
+        // uninstall) must stay visible until the user dismisses them or starts
+        // another operation, otherwise finishInstall() is wiped immediately.
+        _state.value = _state.value.copy(loading = true)
         viewModelScope.launch(Dispatchers.IO) {
             val store = ModuleStore(application.modulesRoot())
             val records = store.list()
@@ -74,8 +78,7 @@ class ModulesViewModel : ViewModel() {
                     _state.value = _state.value.copy(
                         records = records.value().sortedBy { it.id() },
                         generation = generation,
-                        loading = false,
-                        error = null
+                        loading = false
                     )
                 } else {
                     _state.value = _state.value.copy(
@@ -160,9 +163,17 @@ class ModulesViewModel : ViewModel() {
                     ModuleStore(application.modulesRoot())
                         .install(InstallRequest.fromFile(target).build())
                 }
-            } catch (e: IOException) {
+            } catch (e: CancellationException) {
                 archive?.delete()
-                Result.fail<InstallOutcome>("INSTALL_READ_FAILED", "Could not read the file: ${e.message}")
+                throw e
+            } catch (e: Exception) {
+                // A revoked/one-shot SAF grant or a broken provider can throw
+                // SecurityException/IllegalArgumentException, not only IOException.
+                // Letting it escape viewModelScope would kill the app and leave
+                // busy=true, so every failure becomes a normal install error.
+                archive?.delete()
+                Result.fail<InstallOutcome>("INSTALL_READ_FAILED",
+                    "Could not read the file: " + (e.message ?: e.javaClass.simpleName))
             }
             withContext(Dispatchers.Main.immediate) { finishInstall(result, localArchive = archive) }
         }
