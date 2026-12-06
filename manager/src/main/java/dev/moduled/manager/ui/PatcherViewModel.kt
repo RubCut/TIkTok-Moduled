@@ -64,6 +64,9 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
     private var payloadNativeRoot: File? = null
     private var signingKey: SigningKeys.Loaded? = null
     private var signingGeneration = 0
+    /** State to restore when an import is cancelled or fails; the working key is kept. */
+    private var signingBackup: SigningUiState? = null
+    private var signingImportActive = false
     private var apkGeneration = 0
     private var patchGeneration = 0
     private var cleared = false
@@ -101,17 +104,22 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun beginSigningImport() {
+        if (!signingImportActive) {
+            signingBackup = state.value.signing
+            signingImportActive = true
+        }
         signingGeneration++
-        signingKey = null
+        // Keep the working key: cancelling or failing an import must leave the
+        // patcher usable with the previously loaded key.
         update { it.copy(signing = SigningUiState.LOADING, aliasCount = 0) }
     }
 
     fun cancelSigningImport() {
-        if (signingKey == null) initializeDefaultSigningKey()
+        restoreSigningAfterImport()
     }
 
     fun keystorePickerUnavailable(detail: String?) {
-        cancelSigningImport()
+        restoreSigningAfterImport()
         fail("KEYSTORE_PICKER", detail)
     }
 
@@ -346,6 +354,7 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
                 if (!aliases.isOk()) {
                     Arrays.fill(store, '\u0000')
                     Arrays.fill(key, '\u0000')
+                    restoreSigningAfterImport()
                     fail(aliases.errorCode(), aliases.errorMessage())
                     return@onMainIfCurrent
                 }
@@ -363,7 +372,7 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
 
     fun cancelPasswordDialog() {
         update { it.copy(passwordDialog = false) }
-        clearPendingPasswords()
+        if (signingImportActive) restoreSigningAfterImport() else clearPendingPasswords()
     }
 
     fun chooseAlias(index: Int) {
@@ -374,7 +383,7 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
 
     fun cancelAliasDialog() {
         update { it.copy(aliasCount = 0) }
-        clearPendingPasswords()
+        if (signingImportActive) restoreSigningAfterImport() else clearPendingPasswords()
     }
 
     fun installApk() {
@@ -563,19 +572,26 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
     private fun initializeDefaultSigningKey() {
         val generation = signingGeneration
         executors.background {
-            val result = SigningKeys.loadOrCreate(
-                File(app.storageRoot(), "keys"), SigningKeys.DEFAULT_ALIAS,
-                SigningProfile.Kind.DEVELOPMENT_SELF_SIGNED
-            )
-            onMainIfCurrent({ generation == signingGeneration }) {
-                if (!result.isOk()) {
-                    update { it.copy(signing = SigningUiState.UNAVAILABLE) }
-                    fail(result.errorCode(), result.errorMessage())
-                    return@onMainIfCurrent
+            try {
+                val result = SigningKeys.loadOrCreate(
+                    File(app.storageRoot(), "keys"), SigningKeys.DEFAULT_ALIAS,
+                    SigningProfile.Kind.DEVELOPMENT_SELF_SIGNED
+                )
+                onMainIfCurrent({ generation == signingGeneration }) {
+                    if (!result.isOk()) {
+                        update { it.copy(signing = SigningUiState.UNAVAILABLE) }
+                        fail(result.errorCode(), result.errorMessage())
+                        return@onMainIfCurrent
+                    }
+                    if (signingKey == null) {
+                        signingKey = result.value()
+                        update { it.copy(signing = SigningUiState.DEFAULT) }
+                    }
                 }
-                if (signingKey == null) {
-                    signingKey = result.value()
-                    update { it.copy(signing = SigningUiState.DEFAULT) }
+            } catch (error: Exception) {
+                onMainIfCurrent({ generation == signingGeneration }) {
+                    update { it.copy(signing = SigningUiState.UNAVAILABLE) }
+                    fail("KEYSTORE_DEFAULT", error.message)
                 }
             }
         }
@@ -597,20 +613,23 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
                 onMainIfCurrent({ generation == signingGeneration }) {
                     if (target.isFile && !target.delete()) {
                         copied.delete()
+                        restoreSigningAfterImport()
                         fail("KEYSTORE_IMPORT", "Could not replace the previously imported keystore")
                         return@onMainIfCurrent
                     }
                     if (!copied.renameTo(target)) {
                         copied.delete()
+                        restoreSigningAfterImport()
                         fail("KEYSTORE_IMPORT", "Could not save the keystore to internal storage")
                         return@onMainIfCurrent
                     }
                     importedKeystore = target
                     update { it.copy(passwordDialog = true) }
                 }
-            } catch (error: IOException) {
+            } catch (error: Exception) {
                 temporary?.delete()
                 onMainIfCurrent({ generation == signingGeneration }) {
+                    restoreSigningAfterImport()
                     fail("KEYSTORE_IMPORT", error.message)
                 }
             }
@@ -633,10 +652,13 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
                 pendingKeyPassword = null
                 pendingAliases = emptyList()
                 if (!loaded.isOk()) {
+                    restoreSigningAfterImport()
                     fail(loaded.errorCode(), loaded.errorMessage())
                     return@onMainIfCurrent
                 }
                 signingKey = loaded.value()
+                signingBackup = null
+                signingImportActive = false
                 update { it.copy(signing = SigningUiState.EXTERNAL) }
                 appendLog("Custom signing key loaded")
             }
@@ -649,6 +671,24 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
         pendingStorePassword = null
         pendingKeyPassword = null
         pendingAliases = emptyList()
+    }
+
+    /**
+     * Cancels the import flow without destroying the key that was already in use.
+     * The previous UI state is restored; if no key exists yet, the default key is
+     * loaded again so the patcher can never stay stuck at LOADING.
+     */
+    private fun restoreSigningAfterImport() {
+        val backup = signingBackup
+        signingBackup = null
+        signingImportActive = false
+        clearPendingPasswords()
+        update { it.copy(aliasCount = 0, passwordDialog = false) }
+        if (signingKey == null) {
+            initializeDefaultSigningKey()
+        } else {
+            update { it.copy(signing = backup ?: SigningUiState.DEFAULT) }
+        }
     }
 
     private fun installThroughSession(apk: File) {
