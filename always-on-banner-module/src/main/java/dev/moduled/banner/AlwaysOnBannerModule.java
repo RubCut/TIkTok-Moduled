@@ -38,12 +38,9 @@ public final class AlwaysOnBannerModule implements TModule {
     @Override
     public void onLoad(ModuleContext context) throws Exception {
         this.context = context;
-        if (!"com.zhiliaoapp.musically".equals(context.host().packageName())
-                || !context.host().adapterSupported()) {
-            throw new UnsupportedOperationException("Always on banner requires TikTok "
-                    + "with a supported runtime adapter; found "
-                    + context.host().packageName() + " " + context.host().versionName()
-                    + " (" + context.host().versionCode() + ")");
+        if (!"com.zhiliaoapp.musically".equals(context.host().packageName())) {
+            throw new UnsupportedOperationException("Always on banner requires the TikTok "
+                    + "host; found " + context.host().packageName());
         }
         HookApi hooks = context.hooks();
         if (hooks == null || !hooks.isAvailable()) {

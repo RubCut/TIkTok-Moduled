@@ -473,10 +473,11 @@ public final class PatcherEngine {
     }
 
     /**
-     * Метаданные адаптера (PAT-08): runtime читает их из assets и честно
-     * сообщает, подтверждена ли поддержка версии хоста. Оригинальный класс
-     * Application сохраняется здесь же, чтобы RuntimeApplication делегировал
-     * ему колбэки (PAT-10).
+     * Метаданные адаптера (PAT-08): runtime читает их из assets. Сведения о
+     * версии хоста и адаптере носят информационный характер — работоспособность
+     * модулей от версии TikTok не зависит. Оригинальный класс Application
+     * сохраняется здесь же, чтобы RuntimeApplication делегировал ему колбэки
+     * (PAT-10).
      */
     private byte[] buildAdapterJson(PatchPlan plan) {
         Map<String, Object> adapter = new LinkedHashMap<>();

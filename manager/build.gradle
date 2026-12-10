@@ -12,8 +12,8 @@ android {
         applicationId 'dev.moduled.manager'
         minSdk rootProject.ext.minSdkVersion
         targetSdk rootProject.ext.targetSdkVersion
-        versionCode 12
-        versionName '1.1.1'
+        versionCode 13
+        versionName '1.1.2'
         // Keep complete translations; English remains the fallback language.
         resourceConfigurations += ['en', 'ru', 'uk']
     }

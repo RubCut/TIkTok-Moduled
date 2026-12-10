@@ -111,7 +111,9 @@ public class RegionModuleTest {
     }
 
     @Test
-    public void unsupportedAdapterDoesNotInstallHooksOrChangeLocale() {
+    public void unverifiedAdapterStillAppliesConfig() {
+        // Работоспособность модуля не зависит от версии TikTok: даже при
+        // неподтверждённом адаптере конфиг применяется, а хуки устанавливаются.
         Locale previous = Locale.getDefault();
         try {
             Locale initial = Locale.CANADA_FRENCH;
@@ -123,9 +125,10 @@ public class RegionModuleTest {
                     "language=en\nregion=US\n", hooks,
                     new RegionHooksTest.RecordingLogger()));
 
-            assertTrue(hooks.callbacks.isEmpty());
-            assertFalse(module.isApplied());
-            assertEquals(initial, Locale.getDefault());
+            assertFalse("The unverified adapter flag must not block hooks",
+                    hooks.callbacks.isEmpty());
+            assertTrue(module.isApplied());
+            assertEquals(Locale.US, Locale.getDefault());
         } finally {
             Locale.setDefault(previous);
         }
