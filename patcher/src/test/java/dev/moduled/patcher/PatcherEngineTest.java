@@ -129,8 +129,6 @@ public class PatcherEngineTest {
     private CompatibilityProfile matchingProfile() {
         return CompatibilityProfile.builder("tiktok-arm64")
                 .packageId(PACKAGE)
-                .versionName(VERSION_NAME)
-                .versionCodes(VERSION_CODE)
                 .supportedAbis(AbiSupport.ARM64_V8A, AbiSupport.ARMEABI_V7A)
                 .abiName("arm64-v8a")
                 .baseApkOnly(true)
@@ -242,7 +240,6 @@ public class PatcherEngineTest {
     public void planBlocksOnProfileMismatch() {
         CompatibilityProfile wrong = CompatibilityProfile.builder("other")
                 .packageId("com.other.app")
-                .versionCodes(1L)
                 .abiName("arm64-v8a")
                 .build();
         Result<PatchPlan> planned = engine.plan(inputApk, wrong,

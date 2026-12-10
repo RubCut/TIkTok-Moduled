@@ -30,13 +30,6 @@ public final class RegionModule implements TModule {
                     + packageName + " left unchanged");
             return;
         }
-        if (!context.host().adapterSupported()) {
-            context.log().w("Host version " + context.host().versionName()
-                    + " (versionCode " + context.host().versionCode() + ") not verified "
-                    + "by adapter " + context.host().adapterName()
-                    + "; module will not install hooks");
-            return;
-        }
 
         ConfigSnapshot snapshot = context.config();
         config = RegionConfig.parse(snapshot != null && !snapshot.isEmpty()

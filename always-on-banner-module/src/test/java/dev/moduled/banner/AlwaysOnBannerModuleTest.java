@@ -152,15 +152,22 @@ public class AlwaysOnBannerModuleTest {
     }
 
     @Test
-    public void incompatibleHostsAndAdaptersAreRejectedBeforeClassLookup() {
-        for (int variant = 0; variant < 2; variant++) {
-            Fixture f = new Fixture();
-            if (variant == 0) f.packageName = "another.app";
-            if (variant == 1) f.adapterSupported = false;
-            assertThrows(UnsupportedOperationException.class, f::load);
-            assertTrue(f.hooks.lookups.isEmpty());
-            assertTrue(f.hooks.callbacks.isEmpty());
-        }
+    public void incompatibleHostIsRejectedBeforeClassLookup() {
+        Fixture f = new Fixture();
+        f.packageName = "another.app";
+        assertThrows(UnsupportedOperationException.class, f::load);
+        assertTrue(f.hooks.lookups.isEmpty());
+        assertTrue(f.hooks.callbacks.isEmpty());
+    }
+
+    @Test
+    public void unverifiedAdapterDoesNotBlockModuleLoading() throws Exception {
+        // Работоспособность модуля не зависит от версии TikTok: флаг адаптера
+        // информационный и не блокирует загрузку.
+        Fixture f = new Fixture();
+        f.adapterSupported = false;
+        f.load();
+        assertFalse(f.hooks.callbacks.isEmpty());
     }
 
     @Test

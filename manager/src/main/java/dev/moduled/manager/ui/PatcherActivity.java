@@ -834,12 +834,12 @@ public final class PatcherActivity extends BaseScreenActivity {
 
     private CompatibilityProfile profileFor(ApkAnalysis analysis) {
         // Профиль первой поставки (§28): фактический вход и ABI выбранного APK.
+        // Версия TikTok в профиль не входит: патч и модули не привязаны к ней.
         List<Integer> abis = selectedAbis();
         String abiName = AbiSupport.name(abis.get(0));
         CompatibilityProfile.Builder builder = CompatibilityProfile
                 .builder(analysis.packageId + "-" + abiName)
                 .packageId(analysis.packageId)
-                .versionCodes(analysis.versionCode)
                 .abiName(abiName)
                 .baseApkOnly(true)
                 .note("Profile created from analysis of the selected APK");

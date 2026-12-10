@@ -145,17 +145,25 @@ public class AdBlockModuleTest {
         assertTrue(((List<?>) param.result()).isEmpty());
     }
 
-    @Test public void unsupportedHostAdapterAndBackendAreRejected() {
-        for (int variant = 0; variant < 3; variant++) {
+    @Test public void unsupportedHostAndBackendAreRejected() {
+        for (int variant = 0; variant < 2; variant++) {
             Fixture f = new Fixture();
             if (variant == 0) f.packageName = "another.app";
-            if (variant == 1) f.adapterSupported = false;
-            if (variant == 2) f.available = false;
-            if (variant == 2) assertThrows(IllegalStateException.class, f::load);
+            if (variant == 1) f.available = false;
+            if (variant == 1) assertThrows(IllegalStateException.class, f::load);
             else assertThrows(UnsupportedOperationException.class, f::load);
             assertTrue(f.callbacks.isEmpty());
             assertTrue(f.lookups.isEmpty());
         }
+    }
+
+    @Test public void unverifiedAdapterDoesNotBlockModuleLoading() throws Exception {
+        // Работоспособность модуля не зависит от версии TikTok: флаг адаптера
+        // информационный и не блокирует загрузку.
+        Fixture f = new Fixture();
+        f.adapterSupported = false;
+        f.load();
+        assertFalse(f.callbacks.isEmpty());
     }
 
     @Test public void knownReaderNamesAreHintsAndLegacyReaderCanBeUsed() throws Exception {

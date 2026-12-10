@@ -932,9 +932,9 @@ class PatcherViewModel(application: Application) : AndroidViewModel(application)
     private fun profileFor(analysis: ApkAnalysis): CompatibilityProfile {
         val abis = selectedAbis(analysis)
         val abiName = AbiSupport.name(abis[0])
+        // Версия TikTok в профиль не входит: патч и модули не привязаны к ней.
         return CompatibilityProfile.builder("${analysis.packageId}-$abiName")
             .packageId(analysis.packageId)
-            .versionCodes(analysis.versionCode)
             .abiName(abiName)
             .baseApkOnly(true)
             .note("Profile created from analysis of the selected APK")

@@ -230,7 +230,7 @@ public class ApkSetTest {
             assertTrue(supported.canProceed());
             assertEquals(List.of("arm64-v8a"), supported.keptAbis);
             CompatibilityProfile profile = CompatibilityProfile.builder("bundle-arm64").packageId(PACKAGE)
-                    .versionCodes(VERSION).abiName("arm64-v8a").supportedAbis(AbiSupport.ARM64_V8A).build();
+                    .abiName("arm64-v8a").supportedAbis(AbiSupport.ARM64_V8A).build();
             PatchPlan withProfile = require(set.plan(engine, profile, List.of(AbiSupport.ARM64_V8A), null, key.fingerprint));
             assertTrue(withProfile.toText(), withProfile.canProceed());
             PatchPlan wrong = require(set.plan(engine, null, List.of(AbiSupport.ARMEABI_V7A), null, key.fingerprint));

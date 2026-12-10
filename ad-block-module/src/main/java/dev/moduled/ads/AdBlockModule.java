@@ -45,11 +45,9 @@ public final class AdBlockModule implements TModule {
     public void onLoad(ModuleContext context) throws Exception {
         if (!handles.isEmpty()) throw new IllegalStateException("Hide ads: already loaded");
         this.context = context;
-        if (!"com.zhiliaoapp.musically".equals(context.host().packageName())
-                || !context.host().adapterSupported()) {
-            throw new UnsupportedOperationException("Hide ads requires TikTok with a supported "
-                    + "runtime adapter; found " + context.host().packageName() + " "
-                    + context.host().versionName() + " (" + context.host().versionCode() + ")");
+        if (!"com.zhiliaoapp.musically".equals(context.host().packageName())) {
+            throw new UnsupportedOperationException("Hide ads requires the TikTok host; found "
+                    + context.host().packageName());
         }
         HookApi hooks = context.hooks();
         if (hooks == null || !hooks.isAvailable()) {

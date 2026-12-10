@@ -6,9 +6,9 @@ import java.lang.reflect.Member;
 
 /**
  * Честный отказ вместо фиктивного успеха (ТЗ §9.1, §27 «несовместимый hook
- * backend»). Используется, когда реальный backend не встроен или не подтверждён
- * на этой версии хоста/ОС: модуль получает явный код ошибки и может сообщить
- * несовместимость, а не создавать видимость работы.
+ * backend»). Используется, когда реальный backend не встроен в эту сборку
+ * runtime: модуль получает явный код ошибки и может сообщить несовместимость,
+ * а не создавать видимость работы.
  */
 public final class UnavailableHookBackend implements HookBackend {
 
@@ -21,7 +21,7 @@ public final class UnavailableHookBackend implements HookBackend {
     }
 
     public UnavailableHookBackend() {
-        this("Hook backend is not bundled with this runtime or not verified for this host version.");
+        this("Hook backend is not bundled with this runtime.");
     }
 
     @Override
