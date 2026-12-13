@@ -16,10 +16,10 @@ public class ModulePathsTest {
     public void derivesPathsInsideRoot() {
         Result<Path> dir = ModulePaths.moduleDir(ROOT, "region.module");
         assertTrue(dir.errorMessage(), dir.isOk());
-        assertEquals(ROOT.resolve("region.module"), dir.value());
-        assertTrue(ModulePaths.dexFile(ROOT, "region.module").value().endsWith("region.module/classes.dex"));
-        assertTrue(ModulePaths.configFile(ROOT, "region.module").value().endsWith("region.module/config.txt"));
-        assertTrue(ModulePaths.descriptorFile(ROOT, "region.module").value().endsWith("region.module/module.json"));
+        assertEquals(ROOT.resolve("region.module").toAbsolutePath().normalize(), dir.value());
+        assertTrue(ModulePaths.dexFile(ROOT, "region.module").value().endsWith(Paths.get("region.module", "classes.dex")));
+        assertTrue(ModulePaths.configFile(ROOT, "region.module").value().endsWith(Paths.get("region.module", "config.txt")));
+        assertTrue(ModulePaths.descriptorFile(ROOT, "region.module").value().endsWith(Paths.get("region.module", "module.json")));
     }
 
     @Test
@@ -57,7 +57,7 @@ public class ModulePathsTest {
     public void tempFileStaysInModuleDirectory() {
         Result<Path> temp = ModulePaths.tempFile(ROOT, "region.module", "config");
         assertTrue(temp.isOk());
-        assertTrue(temp.value().toString().endsWith("region.module/config.tmp"));
+        assertTrue(temp.value().endsWith(Paths.get("region.module", "config.tmp")));
         assertEquals("PATH_BAD_SUFFIX",
                 ModulePaths.tempFile(ROOT, "region.module", "../evil").errorCode());
     }
