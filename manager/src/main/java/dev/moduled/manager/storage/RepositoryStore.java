@@ -45,6 +45,13 @@ public final class RepositoryStore {
     private final Path directory;
     private final List<Source> sources = new ArrayList<>();
 
+    /**
+     * Serialises the read-modify-write cycle of sources.json. Every instance keeps
+     * its own in-memory copy, so without this lock two instances that loaded the
+     * same file can overwrite each other's changes (last writer wins).
+     */
+    private static final Object WRITE_LOCK = new Object();
+
     public RepositoryStore(File directory) {
         this.directory = directory.toPath();
         loadSources();
@@ -56,27 +63,30 @@ public final class RepositoryStore {
 
     /** One-time migration; preserves custom sources and a deliberately disabled official source. */
     public Result<Void> initializeOfficialSource(SettingsStore settings) {
-        if (settings.getBoolean("officialRepositoryV2Seeded", false)) return Result.ok(null);
-        Source old = find(OfficialRepository.LEGACY_CATALOG_URL);
-        Source current = find(OfficialRepository.CATALOG_URL);
-        boolean previouslySeeded = settings.getBoolean("catalogDefaultSourceSeeded", false);
-        // Absence after the old one-time seed also covers a source the user removed.
-        if (current == null && (old != null || !previouslySeeded)) {
-            current = new Source(OfficialRepository.CATALOG_URL, "TikTok Moduled — official", old == null || old.enabled);
-            sources.add(0, current);
-        }
-        if (old != null) {
-            sources.remove(old);
-        }
-        Result<Void> saved = flushSources();
-        if (!saved.isOk()) {
+        synchronized (WRITE_LOCK) {
             loadSources();
-            return saved;
+            if (settings.getBoolean("officialRepositoryV2Seeded", false)) return Result.ok(null);
+            Source old = find(OfficialRepository.LEGACY_CATALOG_URL);
+            Source current = find(OfficialRepository.CATALOG_URL);
+            boolean previouslySeeded = settings.getBoolean("catalogDefaultSourceSeeded", false);
+            // Absence after the old one-time seed also covers a source the user removed.
+            if (current == null && (old != null || !previouslySeeded)) {
+                current = new Source(OfficialRepository.CATALOG_URL, "TikTok Moduled — official", old == null || old.enabled);
+                sources.add(0, current);
+            }
+            if (old != null) {
+                sources.remove(old);
+            }
+            Result<Void> saved = flushSources();
+            if (!saved.isOk()) {
+                loadSources();
+                return saved;
+            }
+            if (old != null) deleteCache(old.url); // Do not carry old catalog entries into the new source.
+            Result<Void> legacy = settings.setBoolean("catalogDefaultSourceSeeded", true);
+            if (!legacy.isOk()) return legacy;
+            return settings.setBoolean("officialRepositoryV2Seeded", true);
         }
-        if (old != null) deleteCache(old.url); // Do not carry old catalog entries into the new source.
-        Result<Void> legacy = settings.setBoolean("catalogDefaultSourceSeeded", true);
-        if (!legacy.isOk()) return legacy;
-        return settings.setBoolean("officialRepositoryV2Seeded", true);
     }
 
     /** Каталог хранилища источников: нужен тестам и экспорту диагностики. */
@@ -85,73 +95,88 @@ public final class RepositoryStore {
     }
 
     public Result<Void> addSource(String url, String name) {
-        Result<Void> policy = UrlPolicy.check(url);
-        if (!policy.isOk()) {
-            return policy;
-        }
-        for (Source source : sources) {
-            if (source.url.equals(url)) {
-                return Result.fail("REPOSITORY_DUPLICATE", "Source already added: " + url);
+        synchronized (WRITE_LOCK) {
+            loadSources();
+            Result<Void> policy = UrlPolicy.check(url);
+            if (!policy.isOk()) {
+                return policy;
             }
+            for (Source source : sources) {
+                if (source.url.equals(url)) {
+                    return Result.fail("REPOSITORY_DUPLICATE", "Source already added: " + url);
+                }
+            }
+            String effectiveName = name != null && !name.isEmpty() ? name : hostOf(url);
+            sources.add(new Source(url, effectiveName, true));
+            return flushSources();
         }
-        String effectiveName = name != null && !name.isEmpty() ? name : hostOf(url);
-        sources.add(new Source(url, effectiveName, true));
-        return flushSources();
     }
 
     public Result<Void> removeSource(String url) {
-        boolean removed = sources.removeIf(source -> source.url.equals(url));
-        if (!removed) {
-            return Result.fail("REPOSITORY_NOT_FOUND", "Source not found: " + url);
+        synchronized (WRITE_LOCK) {
+            loadSources();
+            boolean removed = sources.removeIf(source -> source.url.equals(url));
+            if (!removed) {
+                return Result.fail("REPOSITORY_NOT_FOUND", "Source not found: " + url);
+            }
+            deleteCache(url);
+            return flushSources();
         }
-        deleteCache(url);
-        return flushSources();
     }
 
     public Result<Void> setEnabled(String url, boolean enabled) {
-        for (Source source : sources) {
-            if (source.url.equals(url)) {
-                source.enabled = enabled;
-                return flushSources();
+        synchronized (WRITE_LOCK) {
+            loadSources();
+            for (Source source : sources) {
+                if (source.url.equals(url)) {
+                    source.enabled = enabled;
+                    return flushSources();
+                }
             }
+            return Result.fail("REPOSITORY_NOT_FOUND", "Source not found: " + url);
         }
-        return Result.fail("REPOSITORY_NOT_FOUND", "Source not found: " + url);
     }
 
     /** Сохраняет валидный каталог источника в кеш вместе с датой обновления. */
     public Result<Void> cacheCatalog(String url, byte[] catalogJson) {
-        Source source = find(url);
-        if (source == null) {
-            return Result.fail("REPOSITORY_NOT_FOUND", "Source not found: " + url);
+        synchronized (WRITE_LOCK) {
+            loadSources();
+            Source source = find(url);
+            if (source == null) {
+                return Result.fail("REPOSITORY_NOT_FOUND", "Source not found: " + url);
+            }
+            if (catalogJson == null || catalogJson.length == 0) {
+                return Result.fail("CATALOG_EMPTY", "An empty catalog cannot be cached");
+            }
+            if (catalogJson.length > Limits.MAX_CATALOG_BYTES) {
+                return Result.fail("CATALOG_TOO_LARGE",
+                        "Catalog exceeds " + Limits.MAX_CATALOG_BYTES + " bytes");
+            }
+            Result<CatalogIndex> validated = CatalogIndex.validate(catalogJson);
+            if (!validated.isOk()) {
+                // Невалидный каталог не затирает последний валидный кеш (§13.2).
+                return Result.fail(validated.errorCode(), validated.errorMessage());
+            }
+            Result<Void> written = AtomicFile.write(cacheFile(url), catalogJson);
+            if (!written.isOk()) {
+                return written;
+            }
+            source.lastUpdatedMs = System.currentTimeMillis();
+            source.lastError = "";
+            return flushSources();
         }
-        if (catalogJson == null || catalogJson.length == 0) {
-            return Result.fail("CATALOG_EMPTY", "An empty catalog cannot be cached");
-        }
-        if (catalogJson.length > Limits.MAX_CATALOG_BYTES) {
-            return Result.fail("CATALOG_TOO_LARGE",
-                    "Catalog exceeds " + Limits.MAX_CATALOG_BYTES + " bytes");
-        }
-        Result<CatalogIndex> validated = CatalogIndex.validate(catalogJson);
-        if (!validated.isOk()) {
-            // Невалидный каталог не затирает последний валидный кеш (§13.2).
-            return Result.fail(validated.errorCode(), validated.errorMessage());
-        }
-        Result<Void> written = AtomicFile.write(cacheFile(url), catalogJson);
-        if (!written.isOk()) {
-            return written;
-        }
-        source.lastUpdatedMs = System.currentTimeMillis();
-        source.lastError = "";
-        return flushSources();
     }
 
     public Result<Void> recordError(String url, String message) {
-        Source source = find(url);
-        if (source == null) {
-            return Result.fail("REPOSITORY_NOT_FOUND", "Source not found: " + url);
+        synchronized (WRITE_LOCK) {
+            loadSources();
+            Source source = find(url);
+            if (source == null) {
+                return Result.fail("REPOSITORY_NOT_FOUND", "Source not found: " + url);
+            }
+            source.lastError = message != null ? message : "unknown error";
+            return flushSources();
         }
-        source.lastError = message != null ? message : "unknown error";
-        return flushSources();
     }
 
     /** Кеш последнего валидного каталога и его возраст. */

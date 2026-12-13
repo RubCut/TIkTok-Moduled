@@ -160,6 +160,22 @@ public class RepositoryStoreTest {
     }
 
     @Test
+    public void separateInstancesDoNotLoseEachOthersUpdates() throws IOException {
+        File directory = tmp.newFolder("shared-repository");
+        RepositoryStore first = new RepositoryStore(directory);
+        RepositoryStore second = new RepositoryStore(directory);
+
+        assertTrue(first.addSource("https://one.example/catalog.json", "One").isOk());
+        // second still holds the empty snapshot it loaded before the first write.
+        assertTrue(second.addSource("https://two.example/catalog.json", "Two").isOk());
+
+        List<RepositoryStore.Source> reloaded = new RepositoryStore(directory).sources();
+        assertEquals(2, reloaded.size());
+        assertEquals("https://one.example/catalog.json", reloaded.get(0).url);
+        assertEquals("https://two.example/catalog.json", reloaded.get(1).url);
+    }
+
+    @Test
     public void oversizedCatalogIsRejected() {
         String url = "https://catalog.example/index.json";
         assertTrue(repositories.addSource(url, "Основной").isOk());
